@@ -340,7 +340,7 @@ function updateCloudButtons() {
     return;
   }
 
-  cfgBtn.style.display = sbUser ? 'none' : 'inline-block';
+  cfgBtn.style.display = 'none';
   if (sbUser) {
     loginBtn.style.display = 'none';
     syncNowBtn.style.display = 'inline-block';
