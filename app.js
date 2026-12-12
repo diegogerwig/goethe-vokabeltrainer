@@ -83,7 +83,7 @@ let state = {
   retryQueue: [],
   recentIds: [],
   dbFilter: 'weak',
-  chartMetric: 'acc',
+  chartMetric: 'mins',
   cardAccumulatedMs: 0,
   cardResumeTs: null,
   session: {
@@ -1326,7 +1326,7 @@ function resumeCardTimer() {
 
 function getCurrentCardElapsedMs() {
   let ms = state.cardAccumulatedMs;
-  if (!state.answered && state.cardResumeTs !== null) {
+  if (state.cardResumeTs !== null) {
     ms += Math.max(0, Date.now() - state.cardResumeTs);
   }
   return Math.min(MAX_SECONDS_PER_WORD * 1000, ms);
