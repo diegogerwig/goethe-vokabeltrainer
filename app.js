@@ -77,13 +77,18 @@ const USER_PROFILES_META = {
   'lgerwigbordera@gmail.com': { name: 'Laura', track: ['A0', 'A0+', 'A1', 'A2', 'B1'] }
 };
 
-function getCurrentUserMeta() {
-  const email = (sbUser && sbUser.email) ? sbUser.email.toLowerCase() : '';
-  return USER_PROFILES_META[email] || { name: email ? email.split('@')[0] : 'Diego', track: ['A1', 'A2', 'B1'] };
+function getUserMetaByEmail(email) {
+  const e = String(email || '').toLowerCase();
+  return USER_PROFILES_META[e] || { name: e ? e.split('@')[0] : 'Diego', track: ['A1', 'A2', 'B1'] };
 }
 
-function getProgressiveTrack() {
-  return getCurrentUserMeta().track;
+function getCurrentUserMeta() {
+  const email = (sbUser && sbUser.email) ? sbUser.email.toLowerCase() : '';
+  return getUserMetaByEmail(email);
+}
+
+function getProgressiveTrack(email = null) {
+  return email ? getUserMetaByEmail(email).track : getCurrentUserMeta().track;
 }
 
 function isLevelReadyForNext(lvl, wordDb = db) {
@@ -104,8 +109,8 @@ function isLevelReadyForNext(lvl, wordDb = db) {
   return mastered >= masterThreshold || (seen >= seenThreshold && acc >= 0.70);
 }
 
-function getUnlockedProgressiveLevels(wordDb = db) {
-  const track = getProgressiveTrack();
+function getUnlockedProgressiveLevels(wordDb = db, email = null) {
+  const track = getProgressiveTrack(email);
   const unlocked = [track[0]];
   for (let i = 0; i < track.length - 1; i++) {
     if (isLevelReadyForNext(track[i], wordDb)) {
@@ -115,6 +120,17 @@ function getUnlockedProgressiveLevels(wordDb = db) {
     }
   }
   return unlocked;
+}
+
+function getCurrentLevelBadge(wordDb = db, email = null) {
+  const unlocked = getUnlockedProgressiveLevels(wordDb, email);
+  return unlocked[unlocked.length - 1];
+}
+
+function getUserDisplayTag() {
+  const meta = getCurrentUserMeta();
+  const lvl = getCurrentLevelBadge(db, sbUser ? sbUser.email : null);
+  return `${meta.name} · ${lvl}`;
 }
 
 function updateProgressiveButtonLabel() {
@@ -590,7 +606,7 @@ function sessionRowFromLocal(s) {
 async function fullCloudSync() {
   if (!sbClient || !sbUser || isSyncing) return;
   isSyncing = true;
-  setSyncUI('syncing', 'syncing', { email: escapeHtml(sbUser.email) });
+  setSyncUI('syncing', 'syncing', { email: escapeHtml(getUserDisplayTag()) });
 
   try {
     persistLocal();
@@ -707,7 +723,7 @@ async function fullCloudSync() {
       }
     }
 
-    setSyncUI('connected', 'syncActive', { email: escapeHtml(sbUser.email), time: new Date().toLocaleTimeString() });
+    setSyncUI('connected', 'syncActive', { email: escapeHtml(getUserDisplayTag()), time: new Date().toLocaleTimeString() });
     if (viewingUser) {
       await loadViewedUserStats(viewingUser);
     }
@@ -740,7 +756,7 @@ async function pushIncrementalCloud() {
       sessionDirty = false;
     }
 
-    setSyncUI('connected', 'syncSaved', { email: escapeHtml(sbUser.email), time: new Date().toLocaleTimeString() });
+    setSyncUI('connected', 'syncSaved', { email: escapeHtml(getUserDisplayTag()), time: new Date().toLocaleTimeString() });
   } catch (err) {
     setSyncUI('error', 'syncPending', {});
   }
@@ -2014,9 +2030,32 @@ document.addEventListener('keydown', e => {
 async function loadMasterProfiles() {
   if (!sbClient || !isMasterAccount()) return;
   try {
-    const { data, error } = await sbClient.from('user_profiles').select('user_id, email, display_name').order('email');
-    if (error || !data) return;
-    masterProfiles = data;
+    const [profRes, progRes] = await Promise.all([
+      sbClient.from('user_profiles').select('user_id, email, display_name').order('email'),
+      sbClient.from('word_progress').select('user_id, word_id, seen, ok, wrong, box')
+    ]);
+    if (profRes.error || !profRes.data) return;
+
+    const byUser = {};
+    for (const r of (progRes.data || [])) {
+      if (!byUser[r.user_id]) byUser[r.user_id] = {};
+      byUser[r.user_id][r.word_id] = {
+        seen: r.seen || 0,
+        ok: r.ok || 0,
+        wrong: r.wrong || 0,
+        box: r.box || 1
+      };
+    }
+
+    masterProfiles = profRes.data.map(p => {
+      const meta = getUserMetaByEmail(p.email);
+      const uDb = p.user_id === sbUser.id ? db : (byUser[p.user_id] || {});
+      return {
+        ...p,
+        friendly_name: meta.name || p.display_name || p.email,
+        current_level: getCurrentLevelBadge(uDb, p.email)
+      };
+    });
     renderMasterProfileSelector();
   } catch (e) {}
 }
@@ -2033,9 +2072,11 @@ function renderMasterProfileSelector() {
   const currentVal = viewingUser ? viewingUser.user_id : sbUser.id;
   sel.innerHTML = masterProfiles.map(p => {
     const isSelf = p.user_id === sbUser.id;
+    const name = p.friendly_name || p.display_name || p.email;
+    const level = isSelf ? getCurrentLevelBadge(db, p.email) : (p.current_level || getProgressiveTrack(p.email)[0]);
     const label = isSelf
-      ? t('masterOwnProfile', { name: p.display_name || p.email })
-      : t('masterOtherProfile', { name: p.display_name || p.email });
+      ? t('masterOwnProfile', { name, level })
+      : t('masterOtherProfile', { name, level });
     return `<option value="${escapeHtml(p.user_id)}"${p.user_id === currentVal ? ' selected' : ''}>${escapeHtml(label)}</option>`;
   }).join('');
 }
@@ -2104,7 +2145,7 @@ function updateMasterViewUI() {
   if (viewingUser) {
     pauseCardTimer();
     if (banner) banner.classList.add('visible');
-    if (textEl) textEl.innerHTML = t('masterViewingBanner', { name: escapeHtml(viewingUser.display_name || viewingUser.email) });
+    if (textEl) textEl.innerHTML = t('masterViewingBanner', { name: escapeHtml(`${viewingUser.friendly_name || viewingUser.display_name || viewingUser.email} · ${viewingUser.current_level || ''}`) });
     if (controls) controls.style.display = 'none';
     if (trainer) trainer.style.display = 'none';
     dbActions.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });

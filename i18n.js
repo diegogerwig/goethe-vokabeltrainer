@@ -6,8 +6,8 @@ const LANG_KEY = 'goethe_vokabeltrainer_lang_v1';
 
 const I18N = {
   de: {
-    pageTitle: 'Goethe-Zertifikat Vokabeltrainer — A0 · A1 · A2 · B1',
-    h1: 'Goethe-Zertifikat Vokabeltrainer (A0 · A1 · A2 · B1)',
+    pageTitle: 'Goethe-Zertifikat Vokabeltrainer',
+    h1: 'Goethe-Zertifikat Vokabeltrainer',
     langSwitchTitle: 'Sprache der Oberfläche wechseln (Deutsch / Spanisch)',
 
     // Sync bar
@@ -29,8 +29,8 @@ const I18N = {
     btnConfig: '⚙️ Cloud einrichten',
     btnConfigTitle: 'Cloud-Verbindungsdaten eintragen',
     masterSelectTitle: 'Master-Ansicht: eigene Statistiken oder die eines anderen Profils anzeigen',
-    masterOwnProfile: '👤 Mein Profil ({name})',
-    masterOtherProfile: '👁️ {name}',
+    masterOwnProfile: '👤 {name} · {level}',
+    masterOtherProfile: '👁️ {name} · {level}',
     masterViewingBanner: '👁️ Nur Ansicht: Statistiken von <strong>{name}</strong> (schreibgeschützt)',
     masterBackBtn: '← Zurück zu meinem Profil',
 
@@ -228,8 +228,8 @@ const I18N = {
   },
 
   es: {
-    pageTitle: 'Goethe-Zertifikat Vokabeltrainer — A0 · A1 · A2 · B1',
-    h1: 'Goethe-Zertifikat Vokabeltrainer (A0 · A1 · A2 · B1)',
+    pageTitle: 'Goethe-Zertifikat Vokabeltrainer',
+    h1: 'Goethe-Zertifikat Vokabeltrainer',
     langSwitchTitle: 'Cambiar el idioma de la interfaz (Alemán / Español)',
 
     // Sync bar
@@ -251,8 +251,8 @@ const I18N = {
     btnConfig: '⚙️ Configurar nube',
     btnConfigTitle: 'Introducir las credenciales de la nube',
     masterSelectTitle: 'Vista master: ver tus estadísticas o las de otro perfil',
-    masterOwnProfile: '👤 Mi perfil ({name})',
-    masterOtherProfile: '👁️ {name}',
+    masterOwnProfile: '👤 {name} · {level}',
+    masterOtherProfile: '👁️ {name} · {level}',
     masterViewingBanner: '👁️ Solo lectura: viendo estadísticas de <strong>{name}</strong>',
     masterBackBtn: '← Volver a mi perfil',
 
