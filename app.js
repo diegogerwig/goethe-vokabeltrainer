@@ -69,6 +69,7 @@ function escapeHtml(str) {
 }
 
 const MAX_SECONDS_PER_WORD = 15;
+const MASTERED_BOX = 3; // Box 3/5 (2x richtig in Folge) = beherrscht / dominada
 
 // ===== State =====
 let state = {
@@ -306,14 +307,26 @@ function getCloudConfig() {
   };
 }
 
-function setSyncUI(mode, htmlMsg) {
+let lastSyncUI = { mode: 'idle', key: 'syncLoading', params: {} };
+
+function setSyncUI(mode, keyOrHtml, params = null) {
   const bar = document.getElementById('syncBar');
   if (!bar) return;
   bar.classList.remove('connected', 'syncing', 'error');
   if (mode === 'connected') bar.classList.add('connected');
   else if (mode === 'syncing') bar.classList.add('syncing');
   else if (mode === 'error') bar.classList.add('error');
-  document.getElementById('syncStatusText').innerHTML = htmlMsg;
+  if (params !== null) {
+    lastSyncUI = { mode, key: keyOrHtml, params };
+    document.getElementById('syncStatusText').innerHTML = t(keyOrHtml, params);
+  } else {
+    lastSyncUI = { mode, key: keyOrHtml, params: {} };
+    document.getElementById('syncStatusText').innerHTML = t(keyOrHtml);
+  }
+}
+
+function refreshSyncUI() {
+  if (lastSyncUI) setSyncUI(lastSyncUI.mode, lastSyncUI.key, lastSyncUI.params);
 }
 
 function updateCloudButtons() {
@@ -339,7 +352,7 @@ function updateCloudButtons() {
     syncNowBtn.style.display = 'none';
     logoutBtn.style.display = 'none';
     cfgBtn.style.display = 'inline-block';
-    setSyncUI('idle', 'Modo local en este navegador · Pulsa <strong>Configurar Supabase</strong> (o edita <code>config.js</code>) para sincronizar entre todos tus equipos.');
+    setSyncUI('idle', 'syncLocalIdle', {});
     return;
   }
 
@@ -351,7 +364,7 @@ function updateCloudButtons() {
   } else {
     loginBtn.style.display = 'inline-block';
     logoutBtn.style.display = 'none';
-    setSyncUI('idle', 'Supabase listo · Pulsa <strong>Iniciar sesión</strong> una vez para activar la sincronización automática.');
+    setSyncUI('idle', 'syncReadyLogin', {});
   }
 }
 
@@ -360,7 +373,7 @@ async function initSupabase() {
   updateCloudButtons();
   if (!cfg.url || !cfg.key) return;
   if (!window.supabase || typeof window.supabase.createClient !== 'function') {
-    setSyncUI('error', 'No se pudo cargar el cliente de Supabase (¿sin conexión?). Seguimos guardando en local.');
+    setSyncUI('error', 'syncSdkError', {});
     return;
   }
 
@@ -388,7 +401,7 @@ async function initSupabase() {
       await fullCloudSync();
     }
   } catch (err) {
-    setSyncUI('error', `Error conectando con Supabase: ${escapeHtml(err.message || err)}`);
+    setSyncUI('error', 'syncErrorNet', { msg: escapeHtml(err.message || err) });
   }
 }
 
@@ -433,7 +446,7 @@ function sessionRowFromLocal(s) {
 async function fullCloudSync() {
   if (!sbClient || !sbUser || isSyncing) return;
   isSyncing = true;
-  setSyncUI('syncing', `Sincronizando nube (${escapeHtml(sbUser.email)})...`);
+  setSyncUI('syncing', 'syncing', { email: escapeHtml(sbUser.email) });
 
   try {
     persistLocal();
@@ -528,9 +541,9 @@ async function fullCloudSync() {
     renderSessionsHistory();
     renderDBTable();
 
-    setSyncUI('connected', `Sincronización automática activa (<strong>${escapeHtml(sbUser.email)}</strong>) · ${new Date().toLocaleTimeString()}`);
+    setSyncUI('connected', 'syncActive', { email: escapeHtml(sbUser.email), time: new Date().toLocaleTimeString() });
   } catch (err) {
-    setSyncUI('error', `Sin sincronizar (${escapeHtml(err.message || 'error de red')}) · Guardado en local.`);
+    setSyncUI('error', 'syncErrorNet', { msg: escapeHtml(err.message || 'network') });
   } finally {
     isSyncing = false;
   }
@@ -558,9 +571,9 @@ async function pushIncrementalCloud() {
       sessionDirty = false;
     }
 
-    setSyncUI('connected', `Sincronización automática activa (<strong>${escapeHtml(sbUser.email)}</strong>) · Guardado ${new Date().toLocaleTimeString()}`);
+    setSyncUI('connected', 'syncSaved', { email: escapeHtml(sbUser.email), time: new Date().toLocaleTimeString() });
   } catch (err) {
-    setSyncUI('error', `Pendiente de sincronizar (guardado en local) · Reintentando...`);
+    setSyncUI('error', 'syncPending', {});
   }
 }
 
@@ -684,7 +697,7 @@ function getPool() {
     if (typed.length > 0) pool = typed;
   }
 
-  document.getElementById('poolCountPill').textContent = `${pool.length} palabras`;
+  document.getElementById('poolCountPill').textContent = t('poolCount', { n: pool.length });
   return pool;
 }
 
@@ -795,12 +808,26 @@ function updateScoreboard() {
     gTot += s.total;
 
     const lvlWords = WORDS.filter(w => w.level === lvl && (state.wtype === 'ALL' || w.type === state.wtype));
-    const mastered = lvlWords.filter(w => db[w.id] && db[w.id].box >= 4).length;
+    const seenCount = lvlWords.filter(w => db[w.id] && db[w.id].seen > 0).length;
+    const mastered = lvlWords.filter(w => db[w.id] && db[w.id].box >= MASTERED_BOX).length;
     const pct = s.total > 0 ? Math.round((s.ok / s.total) * 100) : null;
     const g = formatGrade(s.ok, s.total);
 
+    const box = document.querySelector(`.score-box[data-box="${lvl}"]`);
+    if (box) {
+      box.title = t('scoreBoxTitle', { box: MASTERED_BOX });
+      const titleEl = box.querySelector('.score-title');
+      if (titleEl) titleEl.textContent = t('scoreLevel', { lvl });
+    }
+
     document.getElementById(`pct-${lvl}`).textContent = pct !== null ? `${pct}%` : '—';
-    document.getElementById(`sub-${lvl}`).textContent = `Sesión: ${s.ok}/${s.total} · Dominadas: ${mastered}/${lvlWords.length}`;
+    document.getElementById(`sub-${lvl}`).textContent = t('scoreSub', {
+      ok: s.ok,
+      tot: s.total,
+      seen: seenCount,
+      mastered,
+      total: lvlWords.length
+    });
     const gEl = document.getElementById(`grade-${lvl}`);
     gEl.textContent = g.label;
     gEl.className = `score-grade ${g.cls}`;
@@ -810,14 +837,19 @@ function updateScoreboard() {
     bar.style.width = pct !== null ? `${pct}%` : `${pctMaster}%`;
     bar.className = `bar-fill ${pct !== null ? (pct >= 75 ? 'good' : pct >= 50 ? 'warn' : 'low') : ''}`;
 
-    const box = document.querySelector(`.score-box[data-box="${lvl}"]`);
     box.classList.toggle('selected-level', state.level === lvl || state.level === 'ALL');
   });
 
   const gPct = gTot > 0 ? Math.round((gOk / gTot) * 100) : 0;
   const gg = formatGrade(gOk, gTot);
+  const gBox = document.querySelector('.score-box[data-box="GLOBAL"]');
+  if (gBox) {
+    gBox.title = t('scoreGlobalTitle');
+    const gTitleEl = gBox.querySelector('.score-title');
+    if (gTitleEl) gTitleEl.textContent = t('scoreGlobal');
+  }
   document.getElementById('pct-GLOBAL').textContent = `${gPct}%`;
-  document.getElementById('sub-GLOBAL').textContent = `${gOk}/${gTot} aciertos · Racha: ${state.session.streak}`;
+  document.getElementById('sub-GLOBAL').textContent = t('scoreGlobalSub', { ok: gOk, tot: gTot, streak: state.session.streak });
   const ggEl = document.getElementById('grade-GLOBAL');
   ggEl.textContent = gg.label;
   ggEl.className = `score-grade ${gg.cls}`;
@@ -830,13 +862,13 @@ function updateScoreboard() {
     const pA1 = state.session.A1.total ? (state.session.A1.ok / state.session.A1.total) * 100 : null;
     const pA2 = state.session.A2.total ? (state.session.A2.ok / state.session.A2.total) * 100 : null;
     const pB1 = state.session.B1.total ? (state.session.B1.ok / state.session.B1.total) * 100 : null;
-    let est = 'A1 en progreso';
-    if (pB1 !== null && pB1 >= 75 && (pA2 === null || pA2 >= 75)) est = 'B1 sólido (listo para Goethe B1)';
-    else if (pA2 !== null && pA2 >= 75 && (pA1 === null || pA1 >= 75)) est = 'A2 consolidado · B1 en progreso';
-    else if (pA1 !== null && pA1 >= 75) est = 'A1 consolidado · A2 en progreso';
+    let est = t('estA1Prog');
+    if (pB1 !== null && pB1 >= 75 && (pA2 === null || pA2 >= 75)) est = t('estB1Done');
+    else if (pA2 !== null && pA2 >= 75 && (pA1 === null || pA1 >= 75)) est = t('estA2Done');
+    else if (pA1 !== null && pA1 >= 75) est = t('estA1Done');
 
-    document.getElementById('estimateText').innerHTML = `<strong>Diagnóstico orientativo:</strong> ${est}`;
-    document.getElementById('estimateNote').textContent = `Basado en ${gTot} respuestas de esta sesión`;
+    document.getElementById('estimateText').innerHTML = `<strong>${escapeHtml(t('estPrefix'))}</strong> ${escapeHtml(est)}`;
+    document.getElementById('estimateNote').textContent = t('estNote', { n: gTot });
     banner.classList.add('visible');
   } else {
     banner.classList.remove('visible');
@@ -861,15 +893,21 @@ function loadNextCard() {
   lvlBadge.textContent = word.level;
   lvlBadge.className = `badge badge-${word.level}`;
 
-  document.getElementById('cardTypeBadge').textContent = word.type;
-  document.getElementById('cardBoxBadge').textContent = `Caja ${st.box}/5`;
-  document.getElementById('cardDueBadge').style.display = isRetry ? 'inline-block' : 'none';
+  const typeEl = document.getElementById('cardTypeBadge');
+  typeEl.textContent = localizeWordType(word.type);
+  const boxEl = document.getElementById('cardBoxBadge');
+  boxEl.textContent = t('boxBadge', { box: st.box });
+  boxEl.title = t('boxBadgeTitle');
+  const dueEl = document.getElementById('cardDueBadge');
+  dueEl.style.display = isRetry ? 'inline-block' : 'none';
+  dueEl.textContent = t('dueBadge');
+  dueEl.title = t('dueBadgeTitle');
   document.getElementById('cardHistoryMeta').textContent = st.seen === 0
-    ? 'Nueva palabra'
-    : `Vista ${st.seen}× · ${st.ok}✓ / ${st.wrong}✗`;
+    ? t('cardNew')
+    : t('cardHistory', { seen: st.seen, ok: st.ok, wrong: st.wrong });
 
   const isDeToEs = state.currentDir === 'de-es';
-  document.getElementById('promptDir').textContent = isDeToEs ? 'Alemán → Español' : 'Español → Alemán';
+  document.getElementById('promptDir').textContent = isDeToEs ? t('dirLabelDeEs') : t('dirLabelEsDe');
   document.getElementById('promptWord').textContent = isDeToEs ? word.de : word.es;
   document.getElementById('speakBtn').style.display = isDeToEs ? 'inline-block' : 'none';
 
@@ -937,7 +975,7 @@ function renderTypingMode(isDeToEs) {
   const inp = document.getElementById('typeInput');
   inp.value = '';
   inp.disabled = false;
-  inp.placeholder = isDeToEs ? 'Escribe el significado en español...' : 'Escribe la palabra en alemán...';
+  inp.placeholder = isDeToEs ? t('typePlaceholderDeEs') : t('typePlaceholderEsDe');
   document.getElementById('checkTypeBtn').disabled = false;
   document.getElementById('umlautBar').style.display = isDeToEs ? 'none' : 'flex';
   setTimeout(() => inp.focus(), 20);
@@ -987,13 +1025,13 @@ function buildErrorExplanation(w, extra = {}) {
   if (extra.chosenWord && extra.chosenWord.id !== w.id) {
     const cw = extra.chosenWord;
     if (isDeToEs) {
-      parts.push(`Elegiste <span class="wrong-choice">«${escapeHtml(cw.es)}»</span>, que en alemán es <strong>${escapeHtml(cw.de)}</strong>.`);
+      parts.push(t('errChoseDeEs', { es: escapeHtml(cw.es), de: escapeHtml(cw.de) }));
     } else {
-      parts.push(`Elegiste <span class="wrong-choice">«${escapeHtml(cw.de)}»</span>, que significa <strong>${escapeHtml(cw.es)}</strong>.`);
+      parts.push(t('errChoseEsDe', { de: escapeHtml(cw.de), es: escapeHtml(cw.es) }));
     }
   } else if (typeof extra.typedValue === 'string') {
     if (!extra.typedValue) {
-      parts.push(`Lo dejaste en blanco. La respuesta correcta es <strong>${escapeHtml(isDeToEs ? w.es : w.de)}</strong>.`);
+      parts.push(t('errBlank', { expected: escapeHtml(isDeToEs ? w.es : w.de) }));
     } else {
       const expected = isDeToEs ? w.es : w.de;
       let tip = '';
@@ -1001,38 +1039,38 @@ function buildErrorExplanation(w, extra = {}) {
         const expArt = (w.de.match(/^(der|die|das)\s+/i) || [])[1];
         const usrArt = (extra.typedValue.match(/^(der|die|das)\s+/i) || [])[1];
         if (expArt && usrArt && expArt.toLowerCase() !== usrArt.toLowerCase()) {
-          tip = ` Ojo con el artículo: es <strong>${escapeHtml(expArt)}</strong>, no ${escapeHtml(usrArt)}.`;
+          tip = t('tipArticle', { exp: escapeHtml(expArt), usr: escapeHtml(usrArt) });
         } else if (/[äöüß]/i.test(w.de) && !/[äöüß]/i.test(extra.typedValue)) {
-          tip = ` Revisa las diéresis/ß (ä, ö, ü, ß).`;
+          tip = t('tipUmlaut');
         }
       }
-      parts.push(`Escribiste <span class="wrong-choice">«${escapeHtml(extra.typedValue)}»</span> en lugar de <strong>${escapeHtml(expected)}</strong>.${tip}`);
+      parts.push(t('errTyped', { typed: escapeHtml(extra.typedValue), expected: escapeHtml(expected), tip }));
     }
   }
 
   const chips = [];
   if (w.type === 'Nomen') {
-    if (/^der\s+/i.test(w.de)) chips.push('Masculino (der)');
-    else if (/^die\s+.*\(Pl\.?\)/i.test(w.de)) chips.push('Solo plural (die)');
-    else if (/^die\s+/i.test(w.de)) chips.push('Femenino (die)');
-    else if (/^das\s+/i.test(w.de)) chips.push('Neutro (das)');
-    else chips.push('Sustantivo');
+    if (/^der\s+/i.test(w.de)) chips.push(t('chipMasc'));
+    else if (/^die\s+.*\(Pl\.?\)/i.test(w.de)) chips.push(t('chipPluralOnly'));
+    else if (/^die\s+/i.test(w.de)) chips.push(t('chipFem'));
+    else if (/^das\s+/i.test(w.de)) chips.push(t('chipNeut'));
+    else chips.push(t('chipNoun'));
     const plMatch = w.de.match(/,\s*([¨\-a-z]+)$/);
-    if (plMatch) chips.push(`Plural: ${plMatch[1]}`);
+    if (plMatch) chips.push(t('chipPlural', { pl: plMatch[1] }));
   } else if (w.type === 'Verb') {
     const cleanV = w.de.toLowerCase();
     const isRefl = cleanV.includes('sich');
     const isSep = /^(ab|an|auf|aus|ein|fest|her|hin|los|mit|nach|vor|weg|zu|zurück)[a-zäöüß]{3,}/.test(cleanV.replace(/^sich\s+/, ''));
-    if (isRefl) chips.push('Verbo reflexivo (sich)');
-    if (isSep) chips.push('Verbo separable');
-    if (!isRefl && !isSep) chips.push('Verbo');
+    if (isRefl) chips.push(t('chipRefl'));
+    if (isSep) chips.push(t('chipSep'));
+    if (!isRefl && !isSep) chips.push(t('chipVerb'));
   } else {
-    chips.push(w.type);
+    chips.push(localizeWordType(w.type));
   }
   chips.push(`Goethe ${w.level}`);
 
   const chipHtml = chips.map(c => `<span class="grammar-chip">${escapeHtml(c)}</span>`).join('');
-  parts.push(`${chipHtml} Bajó a <strong>Caja 1</strong> y volverá a salir en unos turnos.`);
+  parts.push(`${chipHtml} ${t('errBoxDrop')}`);
 
   return parts.join('<br/>');
 }
@@ -1042,7 +1080,7 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   const fb = document.getElementById('feedbackBox');
   fb.className = `feedback visible ${type}`;
 
-  const prefix = isCorrect === true ? '✓ ¡Correcto! — ' : (isCorrect === false ? '✗ Incorrecto — ' : '');
+  const prefix = isCorrect === true ? t('fbCorrectPrefix') : (isCorrect === false ? t('fbWrongPrefix') : '');
   document.getElementById('fbAnswer').textContent = `${prefix}${w.de}  =  ${w.es}`;
 
   const explainEl = document.getElementById('fbExplain');
@@ -1055,7 +1093,7 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   }
 
   const exEl = document.getElementById('fbExample');
-  exEl.textContent = w.ex ? `Ejemplo / uso: ${w.ex}` : '';
+  exEl.textContent = w.ex ? t('fbExample', { ex: w.ex }) : '';
   exEl.style.display = w.ex ? 'block' : 'none';
   document.getElementById('nextBtn').style.display = showNext ? 'inline-block' : 'none';
   document.getElementById('speakBtn').style.display = 'inline-block';
@@ -1074,7 +1112,7 @@ function renderDBTable() {
   if (state.dbFilter === 'weak') {
     list = list.filter(x => x.st.wrong > 0).sort((a, b) => (b.st.wrong - a.st.wrong) || (a.st.box - b.st.box));
   } else if (state.dbFilter === 'mastered') {
-    list = list.filter(x => x.st.box >= 4).sort((a, b) => b.st.ok - a.st.ok);
+    list = list.filter(x => x.st.box >= MASTERED_BOX).sort((a, b) => b.st.ok - a.st.ok);
   } else if (['A1', 'A2', 'B1'].includes(state.dbFilter)) {
     list = list.filter(x => x.level === state.dbFilter);
   }
@@ -1088,20 +1126,20 @@ function renderDBTable() {
 
   if (shown.length === 0) {
     tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:14px;">
-      ${state.dbFilter === 'weak' ? 'Todavía no tienes palabras falladas registradas. ¡Empieza a practicar!' : 'No hay resultados para este filtro.'}
+      ${escapeHtml(state.dbFilter === 'weak' ? t('dbEmptyWeak') : t('dbEmptyFilter'))}
     </td></tr>`;
   } else {
     tbody.innerHTML = shown.map(w => {
       const s = w.st;
-      let statusHtml = '<span class="muted">Sin ver</span>';
+      let statusHtml = `<span class="muted">${escapeHtml(t('statusUnseen'))}</span>`;
       if (s.seen > 0) {
-        if (s.box >= 4) statusHtml = '<span class="ok-text">Dominada</span>';
-        else if (s.wrong > 0 && s.box <= 2) statusHtml = '<span class="highlight">Reforzar</span>';
-        else statusHtml = 'En progreso';
+        if (s.box >= MASTERED_BOX) statusHtml = `<span class="ok-text">${escapeHtml(t('statusMastered'))}</span>`;
+        else if (s.wrong > 0 && s.box <= 2) statusHtml = `<span class="highlight">${escapeHtml(t('statusWeak'))}</span>`;
+        else statusHtml = escapeHtml(t('statusProgress'));
       }
       return `<tr>
         <td><span class="badge badge-${w.level}">${w.level}</span></td>
-        <td class="muted">${escapeHtml(w.type)}</td>
+        <td class="muted">${escapeHtml(localizeWordType(w.type))}</td>
         <td><strong>${escapeHtml(w.de)}</strong></td>
         <td>${escapeHtml(w.es)}</td>
         <td><span class="ok-text">${s.ok}✓</span> / <span class="${s.wrong > 0 ? 'highlight' : 'muted'}">${s.wrong}✗</span></td>
@@ -1112,9 +1150,16 @@ function renderDBTable() {
   }
 
   const totalSeen = Object.values(db).filter(x => x.seen > 0).length;
+  const totalMastered = Object.values(db).filter(x => x.box >= MASTERED_BOX).length;
   const totalWeak = Object.values(db).filter(x => x.wrong > 0 && x.box <= 2).length;
-  document.getElementById('dbTableFooter').textContent =
-    `Mostrando ${shown.length} de ${list.length} palabras · Base total: ${WORDS.length} palabras · Practicadas: ${totalSeen} · Para reforzar: ${totalWeak}`;
+  document.getElementById('dbTableFooter').textContent = t('dbFooter', {
+    shown: shown.length,
+    filtered: list.length,
+    total: WORDS.length,
+    seen: totalSeen,
+    mastered: totalMastered,
+    weak: totalWeak
+  });
 }
 
 // ===== Temporal Stats, Active Study Timer, Sessions History & SVG Chart =====
@@ -1163,8 +1208,10 @@ function renderTemporalStats() {
   const today = agg.daily[todayKey()] || { seconds: 0 };
 
   document.getElementById('statTotalTime').textContent = fmtDuration(agg.totalSeconds);
-  document.getElementById('statTodayTime').textContent =
-    `Hoy: ${fmtDuration(today.seconds)} · Sesión: ${fmtDuration(currentSession.seconds)}`;
+  document.getElementById('statTodayTime').textContent = t('statTodaySession', {
+    today: fmtDuration(today.seconds),
+    session: fmtDuration(currentSession.seconds)
+  });
 
   const sA1 = agg.levelSeconds.A1 || 0;
   const sA2 = agg.levelSeconds.A2 || 0;
@@ -1178,8 +1225,11 @@ function renderTemporalStats() {
   document.getElementById('tbar-B1').style.width = `${Math.round((sB1 / maxLvl) * 100)}%`;
 
   const { totalDays, streak } = computeDayStreak(agg.daily);
-  document.getElementById('statDaysCount').textContent = `${totalDays} ${totalDays === 1 ? 'día' : 'días'}`;
-  document.getElementById('statDayStreak').textContent = `Racha actual: ${streak} ${streak === 1 ? 'día' : 'días'}`;
+  document.getElementById('statDaysCount').textContent = `${totalDays} ${totalDays === 1 ? t('daySingular') : t('dayPlural')}`;
+  document.getElementById('statDayStreak').textContent = t('statDayStreak', {
+    n: streak,
+    unit: streak === 1 ? t('daySingular') : t('dayPlural')
+  });
 
   let histOk = 0, histTot = 0;
   for (const d of Object.values(agg.daily)) {
@@ -1193,7 +1243,7 @@ function renderTemporalStats() {
     }
   }
   document.getElementById('statHistAcc').textContent = histTot > 0 ? `${Math.round((histOk / histTot) * 100)}%` : '—';
-  document.getElementById('statHistTotal').textContent = `${histOk}/${histTot} respuestas registradas`;
+  document.getElementById('statHistTotal').textContent = t('statHistTotal', { ok: histOk, tot: histTot });
 
   renderEvolutionChart(agg.daily);
 }
@@ -1209,11 +1259,11 @@ function renderSessionsHistory() {
 
   const countEl = document.getElementById('sessionsCountLabel');
   if (countEl) {
-    countEl.textContent = `${list.length} ${list.length === 1 ? 'sesión registrada' : 'sesiones registradas'}`;
+    countEl.textContent = `${list.length} ${list.length === 1 ? t('sessionSingular') : t('sessionPlural')}`;
   }
 
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding:12px;">Todavía no hay sesiones registradas. Empieza a responder y aparecerán aquí automáticamente.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding:12px;">${escapeHtml(t('sessionsEmpty'))}</td></tr>`;
     return;
   }
 
@@ -1225,7 +1275,7 @@ function renderSessionsHistory() {
       : `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
     const acc = s.total > 0 ? `${Math.round((s.ok / s.total) * 100)}%` : '—';
     return `<tr>
-      <td><strong>${escapeHtml(dateFmt)}</strong>${isCurrent ? '<span class="session-live-badge">En curso</span>' : ''}</td>
+      <td><strong>${escapeHtml(dateFmt)}</strong>${isCurrent ? `<span class="session-live-badge">${escapeHtml(t('sessionLive'))}</span>` : ''}</td>
       <td>${fmtDuration(s.seconds)}</td>
       <td>${s.ok}/${s.total}</td>
       <td><strong>${acc}</strong></td>
@@ -1276,8 +1326,8 @@ function renderEvolutionChart(dailyMap) {
     const cx = padL + idx * stepX + stepX / 2;
     const x = cx - barW / 2;
     const v = day.val;
-    const unit = state.chartMetric === 'acc' ? '%' : (state.chartMetric === 'mins' ? ' min' : ' resp.');
-    const tip = `${day.label}: ${v !== null ? v + unit : 'sin actividad'} (${fmtShortMin(day.rec.seconds)}, ${day.rec.ok}/${day.rec.total})`;
+    const unit = state.chartMetric === 'acc' ? '%' : (state.chartMetric === 'mins' ? t('chartUnitMin') : t('chartUnitCount'));
+    const tip = `${day.label}: ${v !== null ? v + unit : t('chartNoActivity')} (${fmtShortMin(day.rec.seconds)}, ${day.rec.ok}/${day.rec.total})`;
 
     if (v !== null && v > 0) {
       const h = Math.max(3, (v / maxVal) * plotH);
@@ -1343,22 +1393,23 @@ function consumeEffectiveCardSeconds() {
 function updateTimerPill() {
   const pill = document.getElementById('timerStatePill');
   if (!pill) return;
+  pill.title = t('timerPillTitle');
   if (document.hidden) {
-    pill.textContent = '❚❚ Pausa';
+    pill.textContent = t('timerPause');
     pill.classList.add('paused');
     return;
   }
   if (state.answered) {
-    pill.textContent = '❚❚ Esperando siguiente';
+    pill.textContent = t('timerWaitNext');
     pill.classList.add('paused');
     return;
   }
   const sec = Math.min(MAX_SECONDS_PER_WORD, Math.floor(getCurrentCardElapsedMs() / 1000));
   if (sec >= MAX_SECONDS_PER_WORD) {
-    pill.textContent = `❚❚ Tope ${MAX_SECONDS_PER_WORD}s`;
+    pill.textContent = t('timerCap', { max: MAX_SECONDS_PER_WORD });
     pill.classList.add('paused');
   } else {
-    pill.textContent = `● Palabra: ${sec}s / ${MAX_SECONDS_PER_WORD}s`;
+    pill.textContent = t('timerWord', { sec, max: MAX_SECONDS_PER_WORD });
     pill.classList.remove('paused');
   }
 }
@@ -1410,10 +1461,10 @@ document.getElementById('authSignInBtn').addEventListener('click', async () => {
   const email = document.getElementById('authEmail').value.trim();
   const password = document.getElementById('authPassword').value;
   if (!email || !password) {
-    showModalMsg('authMsg', 'err', 'Introduce email y contraseña.');
+    showModalMsg('authMsg', 'err', t('authMissing'));
     return;
   }
-  showModalMsg('authMsg', 'ok', 'Iniciando sesión...');
+  showModalMsg('authMsg', 'ok', t('authSigningIn'));
   const { error } = await sbClient.auth.signInWithPassword({ email, password });
   if (error) {
     showModalMsg('authMsg', 'err', error.message);
@@ -1428,10 +1479,10 @@ document.getElementById('authSignUpBtn').addEventListener('click', async () => {
   const email = document.getElementById('authEmail').value.trim();
   const password = document.getElementById('authPassword').value;
   if (!email || password.length < 6) {
-    showModalMsg('authMsg', 'err', 'Introduce un email válido y contraseña de al menos 6 caracteres.');
+    showModalMsg('authMsg', 'err', t('authShortPass'));
     return;
   }
-  showModalMsg('authMsg', 'ok', 'Creando cuenta...');
+  showModalMsg('authMsg', 'ok', t('authCreating'));
   const { data, error } = await sbClient.auth.signUp({ email, password });
   if (error) {
     showModalMsg('authMsg', 'err', error.message);
@@ -1441,7 +1492,7 @@ document.getElementById('authSignUpBtn').addEventListener('click', async () => {
     closeModal('authModal');
     await fullCloudSync();
   } else {
-    showModalMsg('authMsg', 'ok', 'Cuenta creada. Revisa tu email para confirmar y luego pulsa "Entrar".');
+    showModalMsg('authMsg', 'ok', t('authCheckEmail'));
   }
 });
 
@@ -1467,7 +1518,7 @@ document.getElementById('cfgSaveBtn').addEventListener('click', async () => {
   const url = document.getElementById('cfgUrl').value.trim().replace(/\/+$/, '');
   const key = document.getElementById('cfgKey').value.trim();
   if (!url || !key) {
-    showModalMsg('cfgMsg', 'err', 'Rellena tanto la Project URL como la Publishable/Anon Key.');
+    showModalMsg('cfgMsg', 'err', t('cfgMissing'));
     return;
   }
   localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ url, key }));
@@ -1644,9 +1695,9 @@ document.getElementById('importFileInput').addEventListener('change', e => {
       renderSessionsHistory();
       renderDBTable();
       if (sbClient && sbUser) await fullCloudSync();
-      alert('Progreso y sesiones importados y fusionados correctamente.');
+      alert(t('importOk'));
     } catch (err) {
-      alert('El archivo JSON no es válido.');
+      alert(t('importErr'));
     }
   };
   reader.readAsText(file);
@@ -1654,7 +1705,7 @@ document.getElementById('importFileInput').addEventListener('change', e => {
 });
 
 document.getElementById('resetDbBtn').addEventListener('click', async () => {
-  if (!confirm('¿Seguro que quieres borrar toda tu base de datos de progreso, fallos y sesiones (también en la nube si estás conectado)?')) return;
+  if (!confirm(t('confirmResetDb'))) return;
   db = {};
   sessions = {};
   currentSession = createFreshSession();
@@ -1719,7 +1770,44 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// ===== Language Switcher (DE default | ES) =====
+function setUiLang(lang) {
+  if (lang !== 'de' && lang !== 'es') return;
+  uiLang = lang;
+  try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}
+  applyStaticTranslations();
+  refreshSyncUI();
+  getPool();
+  updateScoreboard();
+  renderTemporalStats();
+  renderSessionsHistory();
+  renderDBTable();
+  updateTimerPill();
+  if (state.currentWord) {
+    const st = getWordStats(state.currentWord.id);
+    document.getElementById('cardTypeBadge').textContent = localizeWordType(state.currentWord.type);
+    const boxEl = document.getElementById('cardBoxBadge');
+    boxEl.textContent = t('boxBadge', { box: st.box });
+    boxEl.title = t('boxBadgeTitle');
+    const dueEl = document.getElementById('cardDueBadge');
+    dueEl.textContent = t('dueBadge');
+    dueEl.title = t('dueBadgeTitle');
+    document.getElementById('cardHistoryMeta').textContent = st.seen === 0
+      ? t('cardNew')
+      : t('cardHistory', { seen: st.seen, ok: st.ok, wrong: st.wrong });
+    const isDeToEs = state.currentDir === 'de-es';
+    document.getElementById('promptDir').textContent = isDeToEs ? t('dirLabelDeEs') : t('dirLabelEsDe');
+    const inp = document.getElementById('typeInput');
+    if (inp) inp.placeholder = isDeToEs ? t('typePlaceholderDeEs') : t('typePlaceholderEsDe');
+  }
+}
+
+document.querySelectorAll('#langSwitch button').forEach(btn => {
+  btn.addEventListener('click', () => setUiLang(btn.dataset.lang));
+});
+
 // ===== Init =====
+applyStaticTranslations();
 updateScoreboard();
 renderTemporalStats();
 renderSessionsHistory();
