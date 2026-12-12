@@ -1348,37 +1348,7 @@ function buildErrorExplanation(w, extra = {}) {
 
 function getWordExample(w) {
   if (!w) return '';
-  if (w.ex && w.ex.trim()) return w.ex.trim();
-
-  const base = String(w.de || '')
-    .replace(/\([^)]*\)/g, '')
-    .replace(/,\s*[¨\-a-zA-Z]+$/g, '')
-    .split(' / ')[0]
-    .trim();
-  if (!base) return '';
-
-  if (w.type === 'Nomen') {
-    if (/^die\s+/i.test(base) && /\(Pl\.?\)/i.test(w.de)) {
-      return `Hier sind ${base}.`;
-    }
-    if (/^(der|die|das)\s+/i.test(base)) {
-      return `Das ist ${base}.`;
-    }
-    return `Wir sprechen heute über ${base}.`;
-  }
-  if (w.type === 'Verb') {
-    if (/^sich\s+/i.test(base)) {
-      return `Man kann ${base}.`;
-    }
-    return `Ich möchte heute ${base}.`;
-  }
-  if (w.type === 'Adjektiv') {
-    return `Das ist heute sehr ${base}.`;
-  }
-  if (base.endsWith('?')) {
-    return `Frage: ${base}`;
-  }
-  return `Im Alltag benutzt man oft: „${base}“.`;
+  return (w.ex && w.ex.trim()) ? w.ex.trim() : '';
 }
 
 function showFeedback(type, isCorrect, showNext = true, extra = {}) {
