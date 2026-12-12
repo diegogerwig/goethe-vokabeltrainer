@@ -835,3 +835,24 @@
     color: var(--success);
     margin-left: 5px;
   }
+
+  .flag-icon {
+    display: inline-block;
+    width: 1.25em;
+    height: 0.85em;
+    border-radius: 2px;
+    vertical-align: -0.1em;
+    margin-right: 4px;
+    box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.22);
+    flex-shrink: 0;
+  }
+  .flag-de {
+    background: linear-gradient(to bottom, #111111 0% 33.33%, #DD2222 33.33% 66.66%, #F5C832 66.66% 100%);
+  }
+  .flag-es {
+    background: linear-gradient(to bottom, #C60B1E 0% 25%, #FFC400 25% 75%, #C60B1E 75% 100%);
+  }
+  #langSwitch button {
+    display: inline-flex;
+    align-items: center;
+  }
