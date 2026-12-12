@@ -28,6 +28,11 @@ const I18N = {
     btnLogoutTitle: 'Von diesem Gerät abmelden',
     btnConfig: '⚙️ Cloud einrichten',
     btnConfigTitle: 'Cloud-Verbindungsdaten eintragen',
+    masterSelectTitle: 'Master-Ansicht: eigene Statistiken oder die eines anderen Profils anzeigen',
+    masterOwnProfile: '👤 Mein Profil ({name})',
+    masterOtherProfile: '👁️ {name}',
+    masterViewingBanner: '👁️ Nur Ansicht: Statistiken von <strong>{name}</strong> (schreibgeschützt)',
+    masterBackBtn: '← Zurück zu meinem Profil',
 
     // Controls
     lblLevel: 'Niveau:',
@@ -242,6 +247,11 @@ const I18N = {
     btnLogoutTitle: 'Cerrar sesión en este dispositivo',
     btnConfig: '⚙️ Configurar nube',
     btnConfigTitle: 'Introducir las credenciales de la nube',
+    masterSelectTitle: 'Vista master: ver tus estadísticas o las de otro perfil',
+    masterOwnProfile: '👤 Mi perfil ({name})',
+    masterOtherProfile: '👁️ {name}',
+    masterViewingBanner: '👁️ Solo lectura: viendo estadísticas de <strong>{name}</strong>',
+    masterBackBtn: '← Volver a mi perfil',
 
     // Controls
     lblLevel: 'Nivel:',

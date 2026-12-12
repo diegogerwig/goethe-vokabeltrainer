@@ -71,6 +71,7 @@ function escapeHtml(str) {
 const MAX_SECONDS_PER_WORD = 15;
 const MASTERED_BOX = 3; // Box 3/5 (2x richtig in Folge) = beherrscht / dominada
 const ALL_LEVELS = ['A0', 'A0+', 'A1', 'A2', 'B1'];
+const MASTER_EMAIL = 'diegogerwig@gmail.com';
 
 function lvlDomKey(lvl) {
   return lvl === 'A0+' ? 'A0p' : lvl;
@@ -199,6 +200,22 @@ let currentSession = createFreshSession();
 const dirtyWords = new Set();
 let sessionDirty = false;
 
+// Master read-only profile viewer state
+let masterProfiles = [];
+let viewingUser = null; // null = own profile; { user_id, email, display_name } = read-only view
+let viewDb = {};
+let viewSessions = {};
+
+function isMasterAccount() {
+  return !!(sbUser && sbUser.email && sbUser.email.toLowerCase() === MASTER_EMAIL);
+}
+function activeDb() {
+  return viewingUser ? viewDb : db;
+}
+function activeSessionsMap() {
+  return viewingUser ? viewSessions : sessions;
+}
+
 function persistLocal() {
   // Only store currentSession in sessions map once it has real activity
   if (currentSession.seconds > 0 || currentSession.total > 0) {
@@ -271,8 +288,8 @@ function mergeSessions(baseMap, incomingMap) {
 }
 
 function computeAggregatedStats() {
-  const all = { ...sessions };
-  if (currentSession.seconds > 0 || currentSession.total > 0) {
+  const all = { ...activeSessionsMap() };
+  if (!viewingUser && (currentSession.seconds > 0 || currentSession.total > 0)) {
     all[currentSession.session_id] = currentSession;
   }
 
@@ -469,6 +486,20 @@ async function fullCloudSync() {
   try {
     persistLocal();
 
+    // 0. Register own profile in user_profiles (best-effort, ignores if upgrade SQL not run yet)
+    try {
+      const ownName = (sbUser.email || 'user').split('@')[0];
+      await sbClient.from('user_profiles').upsert({
+        user_id: sbUser.id,
+        email: sbUser.email || '',
+        display_name: ownName,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'user_id' });
+      if (isMasterAccount()) {
+        await loadMasterProfiles();
+      }
+    } catch (e) {}
+
     // 1. Pull remote words & sessions
     const [wordsRes, sessRes] = await Promise.all([
       sbClient.from('word_progress').select('*').eq('user_id', sbUser.id),
@@ -560,6 +591,9 @@ async function fullCloudSync() {
     renderDBTable();
 
     setSyncUI('connected', 'syncActive', { email: escapeHtml(sbUser.email), time: new Date().toLocaleTimeString() });
+    if (viewingUser) {
+      await loadViewedUserStats(viewingUser);
+    }
   } catch (err) {
     setSyncUI('error', 'syncErrorNet', { msg: escapeHtml(err.message || 'network') });
   } finally {
@@ -822,16 +856,17 @@ function formatGrade(ok, total) {
 }
 
 function updateScoreboard() {
+  const curDb = activeDb();
   let gOk = 0, gTot = 0;
   ALL_LEVELS.forEach(lvl => {
     const dom = lvlDomKey(lvl);
-    const s = state.session[lvl] || { ok: 0, total: 0 };
+    const s = viewingUser ? { ok: 0, total: 0 } : (state.session[lvl] || { ok: 0, total: 0 });
     gOk += s.ok;
     gTot += s.total;
 
     const lvlWords = WORDS.filter(w => w.level === lvl && (state.wtype === 'ALL' || w.type === state.wtype));
-    const seenCount = lvlWords.filter(w => db[w.id] && db[w.id].seen > 0).length;
-    const mastered = lvlWords.filter(w => db[w.id] && db[w.id].box >= MASTERED_BOX).length;
+    const seenCount = lvlWords.filter(w => curDb[w.id] && curDb[w.id].seen > 0).length;
+    const mastered = lvlWords.filter(w => curDb[w.id] && curDb[w.id].box >= MASTERED_BOX).length;
     const pct = s.total > 0 ? Math.round((s.ok / s.total) * 100) : null;
     const g = formatGrade(s.ok, s.total);
 
@@ -1132,10 +1167,11 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
 }
 
 function renderDBTable() {
+  const curDb = activeDb();
   const tbody = document.getElementById('dbTableBody');
   const q = document.getElementById('dbSearch').value.trim().toLowerCase();
 
-  let list = WORDS.map(w => ({ ...w, st: db[w.id] || { seen: 0, ok: 0, wrong: 0, streak: 0, box: 1 } }));
+  let list = WORDS.map(w => ({ ...w, st: curDb[w.id] || { seen: 0, ok: 0, wrong: 0, streak: 0, box: 1 } }));
 
   if (state.wtype !== 'ALL') {
     list = list.filter(x => x.type === state.wtype);
@@ -1181,9 +1217,9 @@ function renderDBTable() {
     }).join('');
   }
 
-  const totalSeen = Object.values(db).filter(x => x.seen > 0).length;
-  const totalMastered = Object.values(db).filter(x => x.box >= MASTERED_BOX).length;
-  const totalWeak = Object.values(db).filter(x => x.wrong > 0 && x.box <= 2).length;
+  const totalSeen = Object.values(curDb).filter(x => x.seen > 0).length;
+  const totalMastered = Object.values(curDb).filter(x => x.box >= MASTERED_BOX).length;
+  const totalWeak = Object.values(curDb).filter(x => x.wrong > 0 && x.box <= 2).length;
   document.getElementById('dbTableFooter').textContent = t('dbFooter', {
     shown: shown.length,
     filtered: list.length,
@@ -1242,7 +1278,7 @@ function renderTemporalStats() {
   document.getElementById('statTotalTime').textContent = fmtDuration(agg.totalSeconds);
   document.getElementById('statTodayTime').textContent = t('statTodaySession', {
     today: fmtDuration(today.seconds),
-    session: fmtDuration(currentSession.seconds)
+    session: fmtDuration(viewingUser ? 0 : currentSession.seconds)
   });
 
   const sA0 = agg.levelSeconds.A0 || 0;
@@ -1272,7 +1308,7 @@ function renderTemporalStats() {
     histTot += d.total || 0;
   }
   if (histTot === 0) {
-    for (const w of Object.values(db)) {
+    for (const w of Object.values(activeDb())) {
       histOk += w.ok || 0;
       histTot += (w.ok || 0) + (w.wrong || 0);
     }
@@ -1303,7 +1339,7 @@ function renderSessionsHistory() {
   }
 
   tbody.innerHTML = list.slice(0, 20).map(s => {
-    const isCurrent = s.session_id === currentSession.session_id;
+    const isCurrent = !viewingUser && (s.session_id === currentSession.session_id);
     const dt = new Date(s.started_at || `${s.study_date}T12:00:00Z`);
     const dateFmt = isNaN(dt)
       ? s.study_date
@@ -1538,6 +1574,9 @@ document.getElementById('cloudLogoutBtn').addEventListener('click', async () => 
   await sbClient.auth.signOut();
   sbUser = null;
   sbAccessToken = null;
+  masterProfiles = [];
+  exitMasterView();
+  renderMasterProfileSelector();
   updateCloudButtons();
 });
 
@@ -1805,6 +1844,145 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// ===== Master Profile Switcher (Read-Only View of Family Profiles) =====
+async function loadMasterProfiles() {
+  if (!sbClient || !isMasterAccount()) return;
+  try {
+    const { data, error } = await sbClient.from('user_profiles').select('user_id, email, display_name').order('email');
+    if (error || !data) return;
+    masterProfiles = data;
+    renderMasterProfileSelector();
+  } catch (e) {}
+}
+
+function renderMasterProfileSelector() {
+  const sel = document.getElementById('masterUserSelect');
+  if (!sel) return;
+  if (!isMasterAccount() || masterProfiles.length <= 1) {
+    sel.style.display = 'none';
+    return;
+  }
+  sel.style.display = 'inline-block';
+  sel.title = t('masterSelectTitle');
+  const currentVal = viewingUser ? viewingUser.user_id : sbUser.id;
+  sel.innerHTML = masterProfiles.map(p => {
+    const isSelf = p.user_id === sbUser.id;
+    const label = isSelf
+      ? t('masterOwnProfile', { name: p.display_name || p.email })
+      : t('masterOtherProfile', { name: p.display_name || p.email });
+    return `<option value="${escapeHtml(p.user_id)}"${p.user_id === currentVal ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+}
+
+async function loadViewedUserStats(profile) {
+  if (!sbClient || !profile) return;
+  try {
+    const [wordsRes, sessRes] = await Promise.all([
+      sbClient.from('word_progress').select('*').eq('user_id', profile.user_id),
+      sbClient.from('study_sessions').select('*').eq('user_id', profile.user_id).order('started_at', { ascending: false }).limit(500)
+    ]);
+    if (wordsRes.error) throw wordsRes.error;
+    if (sessRes.error) throw sessRes.error;
+
+    const rDb = {};
+    for (const r of (wordsRes.data || [])) {
+      rDb[r.word_id] = {
+        seen: r.seen || 0,
+        ok: r.ok || 0,
+        wrong: r.wrong || 0,
+        streak: r.streak || 0,
+        box: r.box || 1,
+        lastSeen: r.last_seen ? new Date(r.last_seen).getTime() : 0
+      };
+    }
+    const rSess = {};
+    for (const r of (sessRes.data || [])) {
+      rSess[r.session_id] = {
+        session_id: r.session_id,
+        study_date: r.study_date,
+        device_label: r.device_label || '',
+        started_at: r.started_at,
+        ended_at: r.ended_at,
+        seconds: r.seconds || 0,
+        a1_sec: r.a1_sec || 0,
+        a2_sec: r.a2_sec || 0,
+        b1_sec: r.b1_sec || 0,
+        ok: r.ok || 0,
+        total: r.total || 0,
+        a1_ok: r.a1_ok || 0,
+        a1_tot: r.a1_tot || 0,
+        a2_ok: r.a2_ok || 0,
+        a2_tot: r.a2_tot || 0,
+        b1_ok: r.b1_ok || 0,
+        b1_tot: r.b1_tot || 0,
+        updated_at: r.updated_at
+      };
+    }
+    viewDb = rDb;
+    viewSessions = rSess;
+    updateMasterViewUI();
+    updateScoreboard();
+    renderTemporalStats();
+    renderSessionsHistory();
+    renderDBTable();
+  } catch (e) {}
+}
+
+function updateMasterViewUI() {
+  const banner = document.getElementById('masterViewBanner');
+  const textEl = document.getElementById('masterViewText');
+  const controls = document.querySelector('.controls-card');
+  const trainer = document.querySelector('.trainer-card');
+  const dbActions = ['exportDbBtn', 'importDbBtn', 'resetDbBtn'];
+
+  if (viewingUser) {
+    pauseCardTimer();
+    if (banner) banner.classList.add('visible');
+    if (textEl) textEl.innerHTML = t('masterViewingBanner', { name: escapeHtml(viewingUser.display_name || viewingUser.email) });
+    if (controls) controls.style.display = 'none';
+    if (trainer) trainer.style.display = 'none';
+    dbActions.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
+  } else {
+    if (banner) banner.classList.remove('visible');
+    if (controls) controls.style.display = '';
+    if (trainer) trainer.style.display = '';
+    dbActions.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = ''; });
+    resumeCardTimer();
+  }
+}
+
+function exitMasterView() {
+  viewingUser = null;
+  viewDb = {};
+  viewSessions = {};
+  updateMasterViewUI();
+  renderMasterProfileSelector();
+  updateScoreboard();
+  renderTemporalStats();
+  renderSessionsHistory();
+  renderDBTable();
+}
+
+const masterSelectEl = document.getElementById('masterUserSelect');
+if (masterSelectEl) {
+  masterSelectEl.addEventListener('change', async e => {
+    const uid = e.target.value;
+    if (!sbUser || uid === sbUser.id) {
+      exitMasterView();
+      return;
+    }
+    const found = masterProfiles.find(p => p.user_id === uid);
+    if (!found) return;
+    viewingUser = found;
+    updateMasterViewUI();
+    await loadViewedUserStats(found);
+  });
+}
+const masterBackBtnEl = document.getElementById('masterBackBtn');
+if (masterBackBtnEl) {
+  masterBackBtnEl.addEventListener('click', exitMasterView);
+}
+
 // ===== Language Switcher (DE default | ES) =====
 function setUiLang(lang) {
   if (lang !== 'de' && lang !== 'es') return;
@@ -1812,6 +1990,8 @@ function setUiLang(lang) {
   try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}
   applyStaticTranslations();
   refreshSyncUI();
+  renderMasterProfileSelector();
+  updateMasterViewUI();
   getPool();
   updateScoreboard();
   renderTemporalStats();

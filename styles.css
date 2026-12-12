@@ -861,3 +861,33 @@
     align-items: center;
     gap: 1px;
   }
+
+  .master-select {
+    font-family: inherit;
+    font-size: 0.8em;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 5px;
+    border: 1px solid var(--secondary);
+    background: var(--bg-input);
+    color: var(--primary);
+    cursor: pointer;
+  }
+  .master-view-banner {
+    display: none;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    background: var(--light-blue);
+    border: 1px solid var(--secondary);
+    border-left: 5px solid var(--secondary);
+    border-radius: 6px;
+    padding: 9px 13px;
+    margin-bottom: 14px;
+    font-size: 0.88em;
+    color: var(--text);
+  }
+  .master-view-banner.visible {
+    display: flex;
+  }
