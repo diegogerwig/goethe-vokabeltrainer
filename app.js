@@ -776,13 +776,16 @@ function checkTypedAnswer(input, expectedRaw) {
 }
 
 function speakGerman(text) {
-  if (!('speechSynthesis' in window)) return;
+  if (!('speechSynthesis' in window) || !text) return;
   const clean = text.replace(/\([^)]*\)/g, '').replace(/,\s*[¨\-a-z]+/g, '').trim();
+  if (!clean) return;
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(clean);
   u.lang = 'de-DE';
   u.rate = 0.92;
-  window.speechSynthesis.speak(u);
+  setTimeout(() => {
+    try { window.speechSynthesis.speak(u); } catch (e) {}
+  }, 60);
 }
 
 function formatGrade(ok, total) {
@@ -932,6 +935,11 @@ function loadNextCard() {
   if (state.mode === 'mc') renderMultipleChoice(word, isDeToEs);
   else if (state.mode === 'type') renderTypingMode(isDeToEs);
   else renderFlashcardMode();
+
+  // Auto-pronounce German word on load when German is the prompt (DE -> ES)
+  if (isDeToEs) {
+    speakGerman(word.de);
+  }
 }
 
 function renderMultipleChoice(word, isDeToEs) {
@@ -1097,6 +1105,11 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   exEl.style.display = w.ex ? 'block' : 'none';
   document.getElementById('nextBtn').style.display = showNext ? 'inline-block' : 'none';
   document.getElementById('speakBtn').style.display = 'inline-block';
+
+  // In ES -> DE mode, auto-pronounce the German answer once revealed/answered
+  if (state.currentDir === 'es-de') {
+    speakGerman(w.de);
+  }
 }
 
 function renderDBTable() {
