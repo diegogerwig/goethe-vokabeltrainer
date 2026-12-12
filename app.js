@@ -1,0 +1,1696 @@
+/* ==========================================================================
+   Goethe-Zertifikat Vokabeltrainer (A1 · A2 · B1)
+   Sincronización en la nube (Supabase) + Registro por sesiones sin pérdida
+   ========================================================================== */
+
+const DB_KEY = 'goethe_vokabeltrainer_db_v2';
+const SESSIONS_KEY = 'goethe_vokabeltrainer_sessions_v1';
+const LEGACY_STATS_KEY = 'goethe_vokabeltrainer_stats_v1';
+const CLOUD_CFG_KEY = 'goethe_vokabeltrainer_cloud_cfg_v1';
+const DEVICE_KEY = 'goethe_vokabeltrainer_device_v1';
+
+// ===== Helpers =====
+function generateUUID() {
+  if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+    return window.crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function deterministicUUID(seedStr) {
+  // Deterministic RFC4122-ish UUID v4-formatted ID for migrating legacy daily records
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57, h3 = 0x9e3779b9, h4 = 0x85ebca6b;
+  for (let i = 0; i < seedStr.length; i++) {
+    const ch = seedStr.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+    h3 = Math.imul(h3 ^ ch, 2246822519);
+    h4 = Math.imul(h4 ^ ch, 3266489917);
+  }
+  const hex = n => (n >>> 0).toString(16).padStart(8, '0');
+  const raw = hex(h1) + hex(h2) + hex(h3) + hex(h4);
+  return `${raw.slice(0, 8)}-${raw.slice(8, 12)}-4${raw.slice(13, 16)}-a${raw.slice(17, 20)}-${raw.slice(20, 32)}`;
+}
+
+function getDeviceLabel() {
+  let label = localStorage.getItem(DEVICE_KEY);
+  if (!label) {
+    const ua = navigator.userAgent || '';
+    let os = 'Web';
+    if (/Windows/i.test(ua)) os = 'Windows';
+    else if (/Macintosh|Mac OS/i.test(ua)) os = 'Mac';
+    else if (/iPhone|iPad/i.test(ua)) os = 'iOS';
+    else if (/Android/i.test(ua)) os = 'Android';
+    else if (/Linux/i.test(ua)) os = 'Linux';
+    const br = /Edg\//i.test(ua) ? 'Edge'
+      : /Chrome\//i.test(ua) ? 'Chrome'
+      : /Firefox\//i.test(ua) ? 'Firefox'
+      : /Safari\//i.test(ua) ? 'Safari' : 'Navegador';
+    label = `${os} · ${br}`;
+    try { localStorage.setItem(DEVICE_KEY, label); } catch (e) {}
+  }
+  return label;
+}
+
+function todayKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// ===== State =====
+let state = {
+  level: 'ALL',
+  wtype: 'ALL',
+  mode: 'mc',
+  dir: 'de-es',
+  smartRepeat: true,
+  currentWord: null,
+  currentDir: 'de-es',
+  answered: false,
+  retryQueue: [],
+  recentIds: [],
+  dbFilter: 'weak',
+  chartMetric: 'acc',
+  lastActivityTs: Date.now(),
+  session: {
+    A1: { ok: 0, total: 0 },
+    A2: { ok: 0, total: 0 },
+    B1: { ok: 0, total: 0 },
+    streak: 0
+  }
+};
+
+// ===== Local DB & Lossless Session Store =====
+function loadLocalDB() {
+  try {
+    const raw = localStorage.getItem(DB_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function loadLocalSessions() {
+  let map = {};
+  try {
+    const raw = localStorage.getItem(SESSIONS_KEY);
+    if (raw) map = JSON.parse(raw) || {};
+  } catch (e) {
+    map = {};
+  }
+
+  // Migrate any legacy v1 daily stats once so old local progress is preserved
+  try {
+    const legacyRaw = localStorage.getItem(LEGACY_STATS_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      if (legacy && legacy.daily && typeof legacy.daily === 'object') {
+        for (const [dayStr, d] of Object.entries(legacy.daily)) {
+          if (!d || ((d.seconds || 0) === 0 && (d.total || 0) === 0)) continue;
+          const sid = deterministicUUID(`legacy-${dayStr}`);
+          if (!map[sid]) {
+            map[sid] = {
+              session_id: sid,
+              study_date: dayStr,
+              device_label: 'Historial anterior',
+              started_at: `${dayStr}T12:00:00.000Z`,
+              ended_at: `${dayStr}T12:00:00.000Z`,
+              seconds: d.seconds || 0,
+              a1_sec: d.A1_sec || 0,
+              a2_sec: d.A2_sec || 0,
+              b1_sec: d.B1_sec || 0,
+              ok: d.ok || 0,
+              total: d.total || 0,
+              a1_ok: d.A1_ok || 0,
+              a1_tot: d.A1_tot || 0,
+              a2_ok: d.A2_ok || 0,
+              a2_tot: d.A2_tot || 0,
+              b1_ok: d.B1_ok || 0,
+              b1_tot: d.B1_tot || 0,
+              updated_at: new Date().toISOString()
+            };
+          }
+        }
+      }
+    }
+  } catch (e) {}
+
+  return map;
+}
+
+function createFreshSession() {
+  const nowIso = new Date().toISOString();
+  return {
+    session_id: generateUUID(),
+    study_date: todayKey(),
+    device_label: getDeviceLabel(),
+    started_at: nowIso,
+    ended_at: nowIso,
+    seconds: 0,
+    a1_sec: 0,
+    a2_sec: 0,
+    b1_sec: 0,
+    ok: 0,
+    total: 0,
+    a1_ok: 0,
+    a1_tot: 0,
+    a2_ok: 0,
+    a2_tot: 0,
+    b1_ok: 0,
+    b1_tot: 0,
+    updated_at: nowIso
+  };
+}
+
+let db = loadLocalDB();
+let sessions = loadLocalSessions();
+let currentSession = createFreshSession();
+const dirtyWords = new Set();
+let sessionDirty = false;
+
+function persistLocal() {
+  // Only store currentSession in sessions map once it has real activity
+  if (currentSession.seconds > 0 || currentSession.total > 0) {
+    sessions[currentSession.session_id] = { ...currentSession };
+  }
+  try {
+    localStorage.setItem(DB_KEY, JSON.stringify(db));
+    localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
+  } catch (e) {}
+}
+
+function mergeDBs(baseDb, incomingDb) {
+  const merged = { ...baseDb };
+  for (const [id, inc] of Object.entries(incomingDb || {})) {
+    if (!inc || typeof inc !== 'object') continue;
+    const cur = merged[id];
+    const incSeen = inc.seen || 0;
+    const curSeen = cur ? (cur.seen || 0) : -1;
+    const incTs = inc.lastSeen || 0;
+    const curTs = cur ? (cur.lastSeen || 0) : -1;
+    if (!cur || incSeen > curSeen || (incSeen === curSeen && incTs > curTs)) {
+      merged[id] = {
+        seen: inc.seen || 0,
+        ok: inc.ok || 0,
+        wrong: inc.wrong || 0,
+        streak: inc.streak || 0,
+        box: Math.min(5, Math.max(1, inc.box || 1)),
+        lastSeen: incTs
+      };
+    }
+  }
+  return merged;
+}
+
+function mergeSessions(baseMap, incomingMap) {
+  const merged = { ...baseMap };
+  for (const [sid, inc] of Object.entries(incomingMap || {})) {
+    if (!inc || typeof inc !== 'object') continue;
+    const cur = merged[sid];
+    if (!cur) {
+      merged[sid] = { ...inc, session_id: sid };
+    } else {
+      // Same session_id: take the more advanced snapshot
+      const incSec = inc.seconds || 0;
+      const curSec = cur.seconds || 0;
+      const incTot = inc.total || 0;
+      const curTot = cur.total || 0;
+      if (incSec > curSec || incTot > curTot || (inc.ended_at || '') > (cur.ended_at || '')) {
+        merged[sid] = {
+          ...cur,
+          ...inc,
+          session_id: sid,
+          seconds: Math.max(curSec, incSec),
+          a1_sec: Math.max(cur.a1_sec || 0, inc.a1_sec || 0),
+          a2_sec: Math.max(cur.a2_sec || 0, inc.a2_sec || 0),
+          b1_sec: Math.max(cur.b1_sec || 0, inc.b1_sec || 0),
+          ok: Math.max(cur.ok || 0, inc.ok || 0),
+          total: Math.max(curTot, incTot),
+          a1_ok: Math.max(cur.a1_ok || 0, inc.a1_ok || 0),
+          a1_tot: Math.max(cur.a1_tot || 0, inc.a1_tot || 0),
+          a2_ok: Math.max(cur.a2_ok || 0, inc.a2_ok || 0),
+          a2_tot: Math.max(cur.a2_tot || 0, inc.a2_tot || 0),
+          b1_ok: Math.max(cur.b1_ok || 0, inc.b1_ok || 0),
+          b1_tot: Math.max(cur.b1_tot || 0, inc.b1_tot || 0)
+        };
+      }
+    }
+  }
+  return merged;
+}
+
+function computeAggregatedStats() {
+  const all = { ...sessions };
+  if (currentSession.seconds > 0 || currentSession.total > 0) {
+    all[currentSession.session_id] = currentSession;
+  }
+
+  let totalSeconds = 0;
+  const levelSeconds = { A1: 0, A2: 0, B1: 0 };
+  const daily = {};
+
+  for (const s of Object.values(all)) {
+    const sec = s.seconds || 0;
+    const tot = s.total || 0;
+    if (sec === 0 && tot === 0) continue;
+
+    totalSeconds += sec;
+    levelSeconds.A1 += s.a1_sec || 0;
+    levelSeconds.A2 += s.a2_sec || 0;
+    levelSeconds.B1 += s.b1_sec || 0;
+
+    const k = s.study_date || todayKey(new Date(s.started_at || Date.now()));
+    if (!daily[k]) {
+      daily[k] = { seconds: 0, ok: 0, total: 0, sessions: 0 };
+    }
+    daily[k].seconds += sec;
+    daily[k].ok += s.ok || 0;
+    daily[k].total += tot;
+    daily[k].sessions += 1;
+  }
+
+  return { totalSeconds, levelSeconds, daily, allSessions: Object.values(all) };
+}
+
+// ===== Supabase Cloud Sync Engine =====
+let sbClient = null;
+let sbUser = null;
+let sbAccessToken = null;
+let isSyncing = false;
+let syncTimer = null;
+
+function getCloudConfig() {
+  const fileCfg = window.GOETHE_CONFIG || {};
+  let stored = {};
+  try {
+    stored = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || '{}') || {};
+  } catch (e) {}
+  return {
+    url: (fileCfg.SUPABASE_URL || stored.url || '').trim().replace(/\/+$/, ''),
+    key: (fileCfg.SUPABASE_PUBLISHABLE_KEY || stored.key || '').trim(),
+    webUrl: (fileCfg.WEB_APP_URL || stored.webUrl || '').trim()
+  };
+}
+
+function setSyncUI(mode, htmlMsg) {
+  const bar = document.getElementById('syncBar');
+  if (!bar) return;
+  bar.classList.remove('connected', 'syncing', 'error');
+  if (mode === 'connected') bar.classList.add('connected');
+  else if (mode === 'syncing') bar.classList.add('syncing');
+  else if (mode === 'error') bar.classList.add('error');
+  document.getElementById('syncStatusText').innerHTML = htmlMsg;
+}
+
+function updateCloudButtons() {
+  const cfg = getCloudConfig();
+  const hasCfg = !!(cfg.url && cfg.key);
+  const loginBtn = document.getElementById('cloudLoginBtn');
+  const syncNowBtn = document.getElementById('cloudSyncNowBtn');
+  const logoutBtn = document.getElementById('cloudLogoutBtn');
+  const cfgBtn = document.getElementById('cloudConfigBtn');
+  const openWebBtn = document.getElementById('openWebAppBtn');
+
+  if (openWebBtn) {
+    if (cfg.webUrl && window.location.protocol === 'file:') {
+      openWebBtn.style.display = 'inline-block';
+      openWebBtn.href = cfg.webUrl;
+    } else {
+      openWebBtn.style.display = 'none';
+    }
+  }
+
+  if (!hasCfg) {
+    loginBtn.style.display = 'none';
+    syncNowBtn.style.display = 'none';
+    logoutBtn.style.display = 'none';
+    cfgBtn.style.display = 'inline-block';
+    setSyncUI('idle', 'Modo local en este navegador · Pulsa <strong>Configurar Supabase</strong> (o edita <code>config.js</code>) para sincronizar entre todos tus equipos.');
+    return;
+  }
+
+  cfgBtn.style.display = sbUser ? 'none' : 'inline-block';
+  if (sbUser) {
+    loginBtn.style.display = 'none';
+    syncNowBtn.style.display = 'inline-block';
+    logoutBtn.style.display = 'inline-block';
+  } else {
+    loginBtn.style.display = 'inline-block';
+    syncNowBtn.style.display = 'none';
+    logoutBtn.style.display = 'none';
+    setSyncUI('idle', 'Supabase listo · Pulsa <strong>Iniciar sesión</strong> una vez para mantener todo sincronizado en todos tus equipos.');
+  }
+}
+
+async function initSupabase() {
+  const cfg = getCloudConfig();
+  updateCloudButtons();
+  if (!cfg.url || !cfg.key) return;
+  if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+    setSyncUI('error', 'No se pudo cargar el cliente de Supabase (¿sin conexión?). Seguimos guardando en local.');
+    return;
+  }
+
+  sbClient = window.supabase.createClient(cfg.url, cfg.key, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true
+    }
+  });
+
+  sbClient.auth.onAuthStateChange((_event, session) => {
+    sbUser = session ? session.user : null;
+    sbAccessToken = session ? session.access_token : null;
+    updateCloudButtons();
+  });
+
+  try {
+    const { data, error } = await sbClient.auth.getSession();
+    if (error) throw error;
+    sbUser = data.session ? data.session.user : null;
+    sbAccessToken = data.session ? data.session.access_token : null;
+    updateCloudButtons();
+    if (sbUser) {
+      await fullCloudSync();
+    }
+  } catch (err) {
+    setSyncUI('error', `Error conectando con Supabase: ${escapeHtml(err.message || err)}`);
+  }
+}
+
+function wordRowFromLocal(wordId, st) {
+  return {
+    user_id: sbUser.id,
+    word_id: wordId,
+    seen: st.seen || 0,
+    ok: st.ok || 0,
+    wrong: st.wrong || 0,
+    streak: st.streak || 0,
+    box: Math.min(5, Math.max(1, st.box || 1)),
+    last_seen: new Date(st.lastSeen || Date.now()).toISOString(),
+    updated_at: new Date().toISOString()
+  };
+}
+
+function sessionRowFromLocal(s) {
+  return {
+    session_id: s.session_id,
+    user_id: sbUser.id,
+    study_date: s.study_date || todayKey(new Date(s.started_at || Date.now())),
+    device_label: s.device_label || getDeviceLabel(),
+    started_at: s.started_at || new Date().toISOString(),
+    ended_at: s.ended_at || new Date().toISOString(),
+    seconds: s.seconds || 0,
+    a1_sec: s.a1_sec || 0,
+    a2_sec: s.a2_sec || 0,
+    b1_sec: s.b1_sec || 0,
+    ok: s.ok || 0,
+    total: s.total || 0,
+    a1_ok: s.a1_ok || 0,
+    a1_tot: s.a1_tot || 0,
+    a2_ok: s.a2_ok || 0,
+    a2_tot: s.a2_tot || 0,
+    b1_ok: s.b1_ok || 0,
+    b1_tot: s.b1_tot || 0,
+    updated_at: new Date().toISOString()
+  };
+}
+
+async function fullCloudSync() {
+  if (!sbClient || !sbUser || isSyncing) return;
+  isSyncing = true;
+  setSyncUI('syncing', `Sincronizando nube (${escapeHtml(sbUser.email)})...`);
+
+  try {
+    persistLocal();
+
+    // 1. Pull remote words & sessions
+    const [wordsRes, sessRes] = await Promise.all([
+      sbClient.from('word_progress').select('*').eq('user_id', sbUser.id),
+      sbClient.from('study_sessions').select('*').eq('user_id', sbUser.id).order('started_at', { ascending: false }).limit(500)
+    ]);
+
+    if (wordsRes.error) throw wordsRes.error;
+    if (sessRes.error) throw sessRes.error;
+
+    const remoteDb = {};
+    for (const r of (wordsRes.data || [])) {
+      remoteDb[r.word_id] = {
+        seen: r.seen || 0,
+        ok: r.ok || 0,
+        wrong: r.wrong || 0,
+        streak: r.streak || 0,
+        box: r.box || 1,
+        lastSeen: r.last_seen ? new Date(r.last_seen).getTime() : 0
+      };
+    }
+
+    const remoteSessions = {};
+    for (const r of (sessRes.data || [])) {
+      remoteSessions[r.session_id] = {
+        session_id: r.session_id,
+        study_date: r.study_date,
+        device_label: r.device_label || '',
+        started_at: r.started_at,
+        ended_at: r.ended_at,
+        seconds: r.seconds || 0,
+        a1_sec: r.a1_sec || 0,
+        a2_sec: r.a2_sec || 0,
+        b1_sec: r.b1_sec || 0,
+        ok: r.ok || 0,
+        total: r.total || 0,
+        a1_ok: r.a1_ok || 0,
+        a1_tot: r.a1_tot || 0,
+        a2_ok: r.a2_ok || 0,
+        a2_tot: r.a2_tot || 0,
+        b1_ok: r.b1_ok || 0,
+        b1_tot: r.b1_tot || 0,
+        updated_at: r.updated_at
+      };
+    }
+
+    // 2. Merge bidirectionally
+    db = mergeDBs(db, remoteDb);
+    sessions = mergeSessions(sessions, remoteSessions);
+
+    // 3. Push any local words that are newer or missing remotely
+    const wordsToPush = [];
+    for (const [wid, st] of Object.entries(db)) {
+      const rem = remoteDb[wid];
+      if (!rem || st.seen > rem.seen || (st.seen === rem.seen && st.lastSeen > rem.lastSeen)) {
+        wordsToPush.push(wordRowFromLocal(wid, st));
+      }
+    }
+    if (wordsToPush.length > 0) {
+      for (let i = 0; i < wordsToPush.length; i += 200) {
+        const chunk = wordsToPush.slice(i, i + 200);
+        const { error } = await sbClient.from('word_progress').upsert(chunk, { onConflict: 'user_id,word_id' });
+        if (error) throw error;
+      }
+    }
+    dirtyWords.clear();
+
+    // 4. Push any local sessions that are newer or missing remotely
+    const sessionsToPush = [];
+    for (const [sid, s] of Object.entries(sessions)) {
+      if ((s.seconds || 0) === 0 && (s.total || 0) === 0) continue;
+      const rem = remoteSessions[sid];
+      if (!rem || (s.seconds || 0) > (rem.seconds || 0) || (s.total || 0) > (rem.total || 0)) {
+        sessionsToPush.push(sessionRowFromLocal(s));
+      }
+    }
+    if (sessionsToPush.length > 0) {
+      for (let i = 0; i < sessionsToPush.length; i += 100) {
+        const chunk = sessionsToPush.slice(i, i + 100);
+        const { error } = await sbClient.from('study_sessions').upsert(chunk, { onConflict: 'session_id' });
+        if (error) throw error;
+      }
+    }
+    sessionDirty = false;
+
+    persistLocal();
+    updateScoreboard();
+    renderTemporalStats();
+    renderSessionsHistory();
+    renderDBTable();
+
+    setSyncUI('connected', `Sincronizado en la nube (<strong>${escapeHtml(sbUser.email)}</strong>) · ${new Date().toLocaleTimeString()}`);
+  } catch (err) {
+    setSyncUI('error', `Sin sincronizar (${escapeHtml(err.message || 'error de red')}) · Guardado en local.`);
+  } finally {
+    isSyncing = false;
+  }
+}
+
+async function pushIncrementalCloud() {
+  if (!sbClient || !sbUser || isSyncing) return;
+  if (dirtyWords.size === 0 && !sessionDirty) return;
+
+  try {
+    if (dirtyWords.size > 0) {
+      const ids = Array.from(dirtyWords);
+      const rows = ids.filter(id => db[id]).map(id => wordRowFromLocal(id, db[id]));
+      if (rows.length > 0) {
+        const { error } = await sbClient.from('word_progress').upsert(rows, { onConflict: 'user_id,word_id' });
+        if (error) throw error;
+      }
+      ids.forEach(id => dirtyWords.delete(id));
+    }
+
+    if (sessionDirty && (currentSession.seconds > 0 || currentSession.total > 0)) {
+      const row = sessionRowFromLocal(currentSession);
+      const { error } = await sbClient.from('study_sessions').upsert(row, { onConflict: 'session_id' });
+      if (error) throw error;
+      sessionDirty = false;
+    }
+
+    setSyncUI('connected', `Sincronizado en la nube (<strong>${escapeHtml(sbUser.email)}</strong>) · Guardado ${new Date().toLocaleTimeString()}`);
+  } catch (err) {
+    setSyncUI('error', `Pendiente de sincronizar (guardado en local) · Reintentando...`);
+  }
+}
+
+function scheduleIncrementalSync() {
+  if (!sbClient || !sbUser) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { pushIncrementalCloud(); }, 600);
+}
+
+// Reliable flush when closing or hiding the tab (uses fetch keepalive so it completes even on tab close)
+function flushSessionKeepalive() {
+  persistLocal();
+  if (!sbUser || !sbAccessToken) return;
+  if (currentSession.seconds === 0 && currentSession.total === 0) return;
+
+  const cfg = getCloudConfig();
+  if (!cfg.url || !cfg.key) return;
+
+  const row = sessionRowFromLocal(currentSession);
+  try {
+    fetch(`${cfg.url}/rest/v1/study_sessions?on_conflict=session_id`, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': cfg.key,
+        'Authorization': `Bearer ${sbAccessToken}`,
+        'Prefer': 'resolution=merge-duplicates'
+      },
+      body: JSON.stringify(row)
+    });
+    sessionDirty = false;
+  } catch (e) {}
+}
+
+// ===== Word Stats & Adaptive Spaced Repetition =====
+function getWordStats(id) {
+  if (!db[id]) {
+    db[id] = { seen: 0, ok: 0, wrong: 0, streak: 0, box: 1, lastSeen: 0 };
+  }
+  return db[id];
+}
+
+function recordResult(word, outcome) {
+  const st = getWordStats(word.id);
+  st.seen += 1;
+  st.lastSeen = Date.now();
+  dirtyWords.add(word.id);
+
+  // If the date rolled over past midnight during a long open tab, start a new session for the new day
+  const tk = todayKey();
+  if (currentSession.study_date !== tk) {
+    flushSessionKeepalive();
+    currentSession = createFreshSession();
+  }
+
+  const lvlStats = state.session[word.level];
+  lvlStats.total += 1;
+
+  currentSession.total += 1;
+  const lvlKey = word.level.toLowerCase();
+  currentSession[`${lvlKey}_tot`] = (currentSession[`${lvlKey}_tot`] || 0) + 1;
+  currentSession.ended_at = new Date().toISOString();
+  currentSession.updated_at = currentSession.ended_at;
+  state.lastActivityTs = Date.now();
+  sessionDirty = true;
+
+  if (outcome === 'correct') {
+    st.ok += 1;
+    st.streak += 1;
+    st.box = Math.min(5, st.box + 1);
+    lvlStats.ok += 1;
+    currentSession.ok += 1;
+    currentSession[`${lvlKey}_ok`] = (currentSession[`${lvlKey}_ok`] || 0) + 1;
+    state.session.streak += 1;
+  } else if (outcome === 'hard') {
+    st.wrong += 1;
+    st.streak = 0;
+    st.box = Math.max(1, st.box - 1);
+    state.session.streak = 0;
+    enqueueRetry(word.id, 4);
+  } else {
+    st.wrong += 1;
+    st.streak = 0;
+    st.box = 1;
+    state.session.streak = 0;
+    enqueueRetry(word.id, 3);
+  }
+
+  persistLocal();
+  scheduleIncrementalSync();
+  updateScoreboard();
+  renderTemporalStats();
+  renderSessionsHistory();
+  renderDBTable();
+}
+
+function enqueueRetry(id, delay) {
+  if (!state.retryQueue.some(item => item.id === id)) {
+    state.retryQueue.push({ id, wait: delay });
+  }
+}
+
+function getPool() {
+  let pool = WORDS;
+  if (state.level === 'HARD') {
+    const hard = WORDS.filter(w => {
+      const s = db[w.id];
+      return s && (s.wrong > 0 && (s.box <= 2 || s.wrong >= s.ok));
+    });
+    pool = hard.length > 0 ? hard : WORDS;
+  } else if (state.level !== 'ALL') {
+    pool = pool.filter(w => w.level === state.level);
+  }
+
+  if (state.wtype !== 'ALL') {
+    const typed = pool.filter(w => w.type === state.wtype);
+    if (typed.length > 0) pool = typed;
+  }
+
+  document.getElementById('poolCountPill').textContent = `${pool.length} palabras`;
+  return pool;
+}
+
+function pickNextWord() {
+  const pool = getPool();
+  const poolIds = new Set(pool.map(w => w.id));
+
+  state.retryQueue.forEach(item => { if (item.wait > 0) item.wait -= 1; });
+
+  if (state.smartRepeat) {
+    const readyIdx = state.retryQueue.findIndex(item => item.wait <= 0 && poolIds.has(item.id) && (!state.currentWord || item.id !== state.currentWord.id));
+    if (readyIdx !== -1) {
+      const [item] = state.retryQueue.splice(readyIdx, 1);
+      const found = WORDS.find(w => w.id === item.id);
+      if (found) return { word: found, isRetry: true };
+    }
+  }
+
+  let candidates = pool.filter(w => !state.recentIds.includes(w.id));
+  if (candidates.length === 0) candidates = pool;
+
+  if (!state.smartRepeat) {
+    const w = candidates[Math.floor(Math.random() * candidates.length)];
+    return { word: w, isRetry: false };
+  }
+
+  let totalWeight = 0;
+  const weights = candidates.map(w => {
+    const s = db[w.id];
+    let wt;
+    if (!s || s.seen === 0) {
+      wt = 4.0;
+    } else {
+      const failRate = s.wrong / Math.max(1, s.seen);
+      const boxFactor = (6 - s.box);
+      wt = (boxFactor * 1.8) + (s.wrong * 2.8) + (failRate * 6.0);
+      if (s.box >= 4 && s.streak >= 3) wt = 0.5;
+    }
+    totalWeight += wt;
+    return wt;
+  });
+
+  let r = Math.random() * totalWeight;
+  for (let i = 0; i < candidates.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      const w = candidates[i];
+      const s = db[w.id];
+      const isDue = !!(s && s.wrong > 0 && s.box <= 2);
+      return { word: w, isRetry: isDue };
+    }
+  }
+  return { word: candidates[candidates.length - 1], isRetry: false };
+}
+
+function normalizeAnswer(str) {
+  return str
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .replace(/,\s*[¨\-a-z]+$/g, '')
+    .replace(/^(der\/die|der\/das|die\/das|der|die|das|el|la|los|las|un|una)\s+/i, '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[¡!¿?.,;:]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function checkTypedAnswer(input, expectedRaw) {
+  const userNorm = normalizeAnswer(input);
+  if (!userNorm) return false;
+  const alts = expectedRaw.split(/[\/,]/).map(s => normalizeAnswer(s)).filter(Boolean);
+  alts.push(normalizeAnswer(expectedRaw));
+  const expandDe = s => s.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+  const userExp = expandDe(userNorm);
+  return alts.some(a => a === userNorm || expandDe(a) === userExp);
+}
+
+function speakGerman(text) {
+  if (!('speechSynthesis' in window)) return;
+  const clean = text.replace(/\([^)]*\)/g, '').replace(/,\s*[¨\-a-z]+/g, '').trim();
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = 'de-DE';
+  u.rate = 0.92;
+  window.speechSynthesis.speak(u);
+}
+
+function formatGrade(ok, total) {
+  if (total === 0) return { label: '—', cls: '' };
+  const pct = (ok / total) * 100;
+  const es10 = (pct / 10).toFixed(1);
+  let deNote;
+  if (pct >= 90) deNote = '1 (Sehr gut)';
+  else if (pct >= 80) deNote = '2 (Gut)';
+  else if (pct >= 67) deNote = '3 (Befried.)';
+  else if (pct >= 50) deNote = '4 (Ausreich.)';
+  else deNote = '5 (Mangelh.)';
+
+  const cls = pct >= 75 ? 'good' : (pct >= 50 ? 'mid' : 'low');
+  return { label: `${es10}/10 · ${deNote}`, cls };
+}
+
+function updateScoreboard() {
+  let gOk = 0, gTot = 0;
+  ['A1', 'A2', 'B1'].forEach(lvl => {
+    const s = state.session[lvl];
+    gOk += s.ok;
+    gTot += s.total;
+
+    const lvlWords = WORDS.filter(w => w.level === lvl && (state.wtype === 'ALL' || w.type === state.wtype));
+    const mastered = lvlWords.filter(w => db[w.id] && db[w.id].box >= 4).length;
+    const pct = s.total > 0 ? Math.round((s.ok / s.total) * 100) : null;
+    const g = formatGrade(s.ok, s.total);
+
+    document.getElementById(`pct-${lvl}`).textContent = pct !== null ? `${pct}%` : '—';
+    document.getElementById(`sub-${lvl}`).textContent = `Sesión: ${s.ok}/${s.total} · Dominadas: ${mastered}/${lvlWords.length}`;
+    const gEl = document.getElementById(`grade-${lvl}`);
+    gEl.textContent = g.label;
+    gEl.className = `score-grade ${g.cls}`;
+
+    const bar = document.getElementById(`bar-${lvl}`);
+    const pctMaster = lvlWords.length ? Math.round((mastered / lvlWords.length) * 100) : 0;
+    bar.style.width = pct !== null ? `${pct}%` : `${pctMaster}%`;
+    bar.className = `bar-fill ${pct !== null ? (pct >= 75 ? 'good' : pct >= 50 ? 'warn' : 'low') : ''}`;
+
+    const box = document.querySelector(`.score-box[data-box="${lvl}"]`);
+    box.classList.toggle('selected-level', state.level === lvl || state.level === 'ALL');
+  });
+
+  const gPct = gTot > 0 ? Math.round((gOk / gTot) * 100) : 0;
+  const gg = formatGrade(gOk, gTot);
+  document.getElementById('pct-GLOBAL').textContent = `${gPct}%`;
+  document.getElementById('sub-GLOBAL').textContent = `${gOk}/${gTot} aciertos · Racha: ${state.session.streak}`;
+  const ggEl = document.getElementById('grade-GLOBAL');
+  ggEl.textContent = gg.label;
+  ggEl.className = `score-grade ${gg.cls}`;
+  const gBar = document.getElementById('bar-GLOBAL');
+  gBar.style.width = `${gPct}%`;
+  gBar.className = `bar-fill ${gTot > 0 ? (gPct >= 75 ? 'good' : gPct >= 50 ? 'warn' : 'low') : ''}`;
+
+  const banner = document.getElementById('estimateBanner');
+  if (state.level === 'ALL' && gTot >= 6) {
+    const pA1 = state.session.A1.total ? (state.session.A1.ok / state.session.A1.total) * 100 : null;
+    const pA2 = state.session.A2.total ? (state.session.A2.ok / state.session.A2.total) * 100 : null;
+    const pB1 = state.session.B1.total ? (state.session.B1.ok / state.session.B1.total) * 100 : null;
+    let est = 'A1 en progreso';
+    if (pB1 !== null && pB1 >= 75 && (pA2 === null || pA2 >= 75)) est = 'B1 sólido (listo para Goethe B1)';
+    else if (pA2 !== null && pA2 >= 75 && (pA1 === null || pA1 >= 75)) est = 'A2 consolidado · B1 en progreso';
+    else if (pA1 !== null && pA1 >= 75) est = 'A1 consolidado · A2 en progreso';
+
+    document.getElementById('estimateText').innerHTML = `<strong>Diagnóstico orientativo:</strong> ${est}`;
+    document.getElementById('estimateNote').textContent = `Basado en ${gTot} respuestas de esta sesión`;
+    banner.classList.add('visible');
+  } else {
+    banner.classList.remove('visible');
+  }
+}
+
+function loadNextCard() {
+  const { word, isRetry } = pickNextWord();
+  state.currentWord = word;
+  state.answered = false;
+  state.recentIds.push(word.id);
+  if (state.recentIds.length > 10) state.recentIds.shift();
+
+  state.currentDir = state.dir === 'mix'
+    ? (Math.random() < 0.5 ? 'de-es' : 'es-de')
+    : state.dir;
+
+  const st = getWordStats(word.id);
+
+  const lvlBadge = document.getElementById('cardLevelBadge');
+  lvlBadge.textContent = word.level;
+  lvlBadge.className = `badge badge-${word.level}`;
+
+  document.getElementById('cardTypeBadge').textContent = word.type;
+  document.getElementById('cardBoxBadge').textContent = `Caja ${st.box}/5`;
+  document.getElementById('cardDueBadge').style.display = isRetry ? 'inline-block' : 'none';
+  document.getElementById('cardHistoryMeta').textContent = st.seen === 0
+    ? 'Nueva palabra'
+    : `Vista ${st.seen}× · ${st.ok}✓ / ${st.wrong}✗`;
+
+  const isDeToEs = state.currentDir === 'de-es';
+  document.getElementById('promptDir').textContent = isDeToEs ? 'Alemán → Español' : 'Español → Alemán';
+  document.getElementById('promptWord').textContent = isDeToEs ? word.de : word.es;
+  document.getElementById('speakBtn').style.display = isDeToEs ? 'inline-block' : 'none';
+
+  const hintBtn = document.getElementById('hintBtn');
+  const hintBox = document.getElementById('hintBox');
+  if (word.ex) {
+    hintBtn.style.display = 'inline-block';
+    hintBox.textContent = word.ex;
+  } else {
+    hintBtn.style.display = 'none';
+    hintBox.textContent = '';
+  }
+  hintBox.classList.remove('visible');
+
+  const fb = document.getElementById('feedbackBox');
+  fb.className = 'feedback';
+
+  document.getElementById('mcArea').style.display = state.mode === 'mc' ? 'grid' : 'none';
+  document.getElementById('typeArea').style.display = state.mode === 'type' ? 'flex' : 'none';
+  document.getElementById('flashArea').style.display = state.mode === 'flash' ? 'flex' : 'none';
+
+  if (state.mode === 'mc') renderMultipleChoice(word, isDeToEs);
+  else if (state.mode === 'type') renderTypingMode(isDeToEs);
+  else renderFlashcardMode();
+}
+
+function renderMultipleChoice(word, isDeToEs) {
+  const area = document.getElementById('mcArea');
+  area.innerHTML = '';
+
+  let distPool = WORDS.filter(w => w.id !== word.id && w.level === word.level && w.type === word.type && w.es.toLowerCase() !== word.es.toLowerCase());
+  if (distPool.length < 3) distPool = WORDS.filter(w => w.id !== word.id && w.type === word.type && w.es.toLowerCase() !== word.es.toLowerCase());
+  if (distPool.length < 3) distPool = WORDS.filter(w => w.id !== word.id && w.es.toLowerCase() !== word.es.toLowerCase());
+  distPool = distPool.sort(() => Math.random() - 0.5).slice(0, 3);
+
+  const choices = [word, ...distPool].sort(() => Math.random() - 0.5);
+
+  choices.forEach((choice, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'option-btn';
+    btn.dataset.id = choice.id;
+    const text = isDeToEs ? choice.es : choice.de;
+    btn.innerHTML = `<span class="opt-key">${idx + 1}</span><span>${escapeHtml(text)}</span>`;
+    btn.addEventListener('click', () => handleMCAnswer(btn, choice.id === word.id, choice));
+    area.appendChild(btn);
+  });
+}
+
+function handleMCAnswer(clickedBtn, isCorrect, chosenWord) {
+  if (state.answered) return;
+  state.answered = true;
+
+  const buttons = document.querySelectorAll('#mcArea .option-btn');
+  buttons.forEach(b => {
+    b.disabled = true;
+    if (b.dataset.id === state.currentWord.id) b.classList.add('correct');
+  });
+  if (!isCorrect) clickedBtn.classList.add('wrong');
+
+  recordResult(state.currentWord, isCorrect ? 'correct' : 'wrong');
+  showFeedback(isCorrect ? 'ok' : 'ko', isCorrect, true, { chosenWord });
+}
+
+function renderTypingMode(isDeToEs) {
+  const inp = document.getElementById('typeInput');
+  inp.value = '';
+  inp.disabled = false;
+  inp.placeholder = isDeToEs ? 'Escribe el significado en español...' : 'Escribe la palabra en alemán...';
+  document.getElementById('checkTypeBtn').disabled = false;
+  document.getElementById('umlautBar').style.display = isDeToEs ? 'none' : 'flex';
+  setTimeout(() => inp.focus(), 20);
+}
+
+function handleTypeSubmit() {
+  if (state.answered) {
+    loadNextCard();
+    return;
+  }
+  const inp = document.getElementById('typeInput');
+  const expected = state.currentDir === 'de-es' ? state.currentWord.es : state.currentWord.de;
+  const isCorrect = checkTypedAnswer(inp.value, expected);
+
+  state.answered = true;
+  inp.disabled = true;
+  document.getElementById('checkTypeBtn').disabled = true;
+
+  recordResult(state.currentWord, isCorrect ? 'correct' : 'wrong');
+  showFeedback(isCorrect ? 'ok' : 'ko', isCorrect, true, { typedValue: inp.value.trim() });
+}
+
+function renderFlashcardMode() {
+  document.getElementById('revealBtn').style.display = 'inline-block';
+  document.getElementById('flashGradeBtns').style.display = 'none';
+}
+
+function revealFlashcard() {
+  if (state.answered) return;
+  document.getElementById('revealBtn').style.display = 'none';
+  document.getElementById('flashGradeBtns').style.display = 'flex';
+  document.getElementById('speakBtn').style.display = 'inline-block';
+  showFeedback('info', null, false);
+}
+
+function handleFlashGrade(outcome) {
+  if (state.answered) return;
+  state.answered = true;
+  recordResult(state.currentWord, outcome);
+  loadNextCard();
+}
+
+function buildErrorExplanation(w, extra = {}) {
+  const parts = [];
+  const isDeToEs = state.currentDir === 'de-es';
+
+  if (extra.chosenWord && extra.chosenWord.id !== w.id) {
+    const cw = extra.chosenWord;
+    if (isDeToEs) {
+      parts.push(`Elegiste <span class="wrong-choice">«${escapeHtml(cw.es)}»</span>, que en alemán es <strong>${escapeHtml(cw.de)}</strong>.`);
+    } else {
+      parts.push(`Elegiste <span class="wrong-choice">«${escapeHtml(cw.de)}»</span>, que significa <strong>${escapeHtml(cw.es)}</strong>.`);
+    }
+  } else if (typeof extra.typedValue === 'string') {
+    if (!extra.typedValue) {
+      parts.push(`Lo dejaste en blanco. La respuesta correcta es <strong>${escapeHtml(isDeToEs ? w.es : w.de)}</strong>.`);
+    } else {
+      const expected = isDeToEs ? w.es : w.de;
+      let tip = '';
+      if (!isDeToEs) {
+        const expArt = (w.de.match(/^(der|die|das)\s+/i) || [])[1];
+        const usrArt = (extra.typedValue.match(/^(der|die|das)\s+/i) || [])[1];
+        if (expArt && usrArt && expArt.toLowerCase() !== usrArt.toLowerCase()) {
+          tip = ` Ojo con el artículo: es <strong>${escapeHtml(expArt)}</strong>, no ${escapeHtml(usrArt)}.`;
+        } else if (/[äöüß]/i.test(w.de) && !/[äöüß]/i.test(extra.typedValue)) {
+          tip = ` Revisa las diéresis/ß (ä, ö, ü, ß).`;
+        }
+      }
+      parts.push(`Escribiste <span class="wrong-choice">«${escapeHtml(extra.typedValue)}»</span> en lugar de <strong>${escapeHtml(expected)}</strong>.${tip}`);
+    }
+  }
+
+  const chips = [];
+  if (w.type === 'Nomen') {
+    if (/^der\s+/i.test(w.de)) chips.push('Masculino (der)');
+    else if (/^die\s+.*\(Pl\.?\)/i.test(w.de)) chips.push('Solo plural (die)');
+    else if (/^die\s+/i.test(w.de)) chips.push('Femenino (die)');
+    else if (/^das\s+/i.test(w.de)) chips.push('Neutro (das)');
+    else chips.push('Sustantivo');
+    const plMatch = w.de.match(/,\s*([¨\-a-z]+)$/);
+    if (plMatch) chips.push(`Plural: ${plMatch[1]}`);
+  } else if (w.type === 'Verb') {
+    const cleanV = w.de.toLowerCase();
+    const isRefl = cleanV.includes('sich');
+    const isSep = /^(ab|an|auf|aus|ein|fest|her|hin|los|mit|nach|vor|weg|zu|zurück)[a-zäöüß]{3,}/.test(cleanV.replace(/^sich\s+/, ''));
+    if (isRefl) chips.push('Verbo reflexivo (sich)');
+    if (isSep) chips.push('Verbo separable');
+    if (!isRefl && !isSep) chips.push('Verbo');
+  } else {
+    chips.push(w.type);
+  }
+  chips.push(`Goethe ${w.level}`);
+
+  const chipHtml = chips.map(c => `<span class="grammar-chip">${escapeHtml(c)}</span>`).join('');
+  parts.push(`${chipHtml} Bajó a <strong>Caja 1</strong> y volverá a salir en unos turnos.`);
+
+  return parts.join('<br/>');
+}
+
+function showFeedback(type, isCorrect, showNext = true, extra = {}) {
+  const w = state.currentWord;
+  const fb = document.getElementById('feedbackBox');
+  fb.className = `feedback visible ${type}`;
+
+  const prefix = isCorrect === true ? '✓ ¡Correcto! — ' : (isCorrect === false ? '✗ Incorrecto — ' : '');
+  document.getElementById('fbAnswer').textContent = `${prefix}${w.de}  =  ${w.es}`;
+
+  const explainEl = document.getElementById('fbExplain');
+  if (isCorrect === false) {
+    explainEl.innerHTML = buildErrorExplanation(w, extra);
+    explainEl.style.display = 'block';
+  } else {
+    explainEl.innerHTML = '';
+    explainEl.style.display = 'none';
+  }
+
+  const exEl = document.getElementById('fbExample');
+  exEl.textContent = w.ex ? `Ejemplo / uso: ${w.ex}` : '';
+  exEl.style.display = w.ex ? 'block' : 'none';
+  document.getElementById('nextBtn').style.display = showNext ? 'inline-block' : 'none';
+  document.getElementById('speakBtn').style.display = 'inline-block';
+}
+
+function renderDBTable() {
+  const tbody = document.getElementById('dbTableBody');
+  const q = document.getElementById('dbSearch').value.trim().toLowerCase();
+
+  let list = WORDS.map(w => ({ ...w, st: db[w.id] || { seen: 0, ok: 0, wrong: 0, streak: 0, box: 1 } }));
+
+  if (state.wtype !== 'ALL') {
+    list = list.filter(x => x.type === state.wtype);
+  }
+
+  if (state.dbFilter === 'weak') {
+    list = list.filter(x => x.st.wrong > 0).sort((a, b) => (b.st.wrong - a.st.wrong) || (a.st.box - b.st.box));
+  } else if (state.dbFilter === 'mastered') {
+    list = list.filter(x => x.st.box >= 4).sort((a, b) => b.st.ok - a.st.ok);
+  } else if (['A1', 'A2', 'B1'].includes(state.dbFilter)) {
+    list = list.filter(x => x.level === state.dbFilter);
+  }
+
+  if (q) {
+    list = list.filter(x => x.de.toLowerCase().includes(q) || x.es.toLowerCase().includes(q));
+  }
+
+  const limit = q ? 150 : 80;
+  const shown = list.slice(0, limit);
+
+  if (shown.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:14px;">
+      ${state.dbFilter === 'weak' ? 'Todavía no tienes palabras falladas registradas. ¡Empieza a practicar!' : 'No hay resultados para este filtro.'}
+    </td></tr>`;
+  } else {
+    tbody.innerHTML = shown.map(w => {
+      const s = w.st;
+      let statusHtml = '<span class="muted">Sin ver</span>';
+      if (s.seen > 0) {
+        if (s.box >= 4) statusHtml = '<span class="ok-text">Dominada</span>';
+        else if (s.wrong > 0 && s.box <= 2) statusHtml = '<span class="highlight">Reforzar</span>';
+        else statusHtml = 'En progreso';
+      }
+      return `<tr>
+        <td><span class="badge badge-${w.level}">${w.level}</span></td>
+        <td class="muted">${escapeHtml(w.type)}</td>
+        <td><strong>${escapeHtml(w.de)}</strong></td>
+        <td>${escapeHtml(w.es)}</td>
+        <td><span class="ok-text">${s.ok}✓</span> / <span class="${s.wrong > 0 ? 'highlight' : 'muted'}">${s.wrong}✗</span></td>
+        <td>${s.box}/5</td>
+        <td>${statusHtml}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  const totalSeen = Object.values(db).filter(x => x.seen > 0).length;
+  const totalWeak = Object.values(db).filter(x => x.wrong > 0 && x.box <= 2).length;
+  document.getElementById('dbTableFooter').textContent =
+    `Mostrando ${shown.length} de ${list.length} palabras · Base total: ${WORDS.length} palabras · Practicadas: ${totalSeen} · Para reforzar: ${totalWeak}`;
+}
+
+// ===== Temporal Stats, Active Study Timer, Sessions History & SVG Chart =====
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  return `${s}s`;
+}
+
+function fmtShortMin(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  if (sec < 60) return `${sec}s`;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function computeDayStreak(daily) {
+  const activeDays = new Set(
+    Object.entries(daily)
+      .filter(([, d]) => (d.total || 0) > 0 || (d.seconds || 0) >= 15)
+      .map(([k]) => k)
+  );
+  let streak = 0;
+  const cursor = new Date();
+  for (let i = 0; i < 365; i++) {
+    const k = todayKey(cursor);
+    if (activeDays.has(k)) {
+      streak++;
+      cursor.setDate(cursor.getDate() - 1);
+    } else if (i === 0) {
+      cursor.setDate(cursor.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+  return { totalDays: activeDays.size, streak };
+}
+
+function renderTemporalStats() {
+  const agg = computeAggregatedStats();
+  const today = agg.daily[todayKey()] || { seconds: 0 };
+
+  document.getElementById('statTotalTime').textContent = fmtDuration(agg.totalSeconds);
+  document.getElementById('statTodayTime').textContent =
+    `Hoy: ${fmtDuration(today.seconds)} · Sesión: ${fmtDuration(currentSession.seconds)}`;
+
+  const sA1 = agg.levelSeconds.A1 || 0;
+  const sA2 = agg.levelSeconds.A2 || 0;
+  const sB1 = agg.levelSeconds.B1 || 0;
+  const maxLvl = Math.max(1, sA1, sA2, sB1);
+  document.getElementById('tval-A1').textContent = fmtShortMin(sA1);
+  document.getElementById('tval-A2').textContent = fmtShortMin(sA2);
+  document.getElementById('tval-B1').textContent = fmtShortMin(sB1);
+  document.getElementById('tbar-A1').style.width = `${Math.round((sA1 / maxLvl) * 100)}%`;
+  document.getElementById('tbar-A2').style.width = `${Math.round((sA2 / maxLvl) * 100)}%`;
+  document.getElementById('tbar-B1').style.width = `${Math.round((sB1 / maxLvl) * 100)}%`;
+
+  const { totalDays, streak } = computeDayStreak(agg.daily);
+  document.getElementById('statDaysCount').textContent = `${totalDays} ${totalDays === 1 ? 'día' : 'días'}`;
+  document.getElementById('statDayStreak').textContent = `Racha actual: ${streak} ${streak === 1 ? 'día' : 'días'}`;
+
+  let histOk = 0, histTot = 0;
+  for (const d of Object.values(agg.daily)) {
+    histOk += d.ok || 0;
+    histTot += d.total || 0;
+  }
+  if (histTot === 0) {
+    for (const w of Object.values(db)) {
+      histOk += w.ok || 0;
+      histTot += (w.ok || 0) + (w.wrong || 0);
+    }
+  }
+  document.getElementById('statHistAcc').textContent = histTot > 0 ? `${Math.round((histOk / histTot) * 100)}%` : '—';
+  document.getElementById('statHistTotal').textContent = `${histOk}/${histTot} respuestas registradas`;
+
+  renderEvolutionChart(agg.daily);
+}
+
+function renderSessionsHistory() {
+  const tbody = document.getElementById('sessionsTableBody');
+  if (!tbody) return;
+
+  const agg = computeAggregatedStats();
+  const list = agg.allSessions
+    .filter(s => (s.seconds || 0) > 0 || (s.total || 0) > 0)
+    .sort((a, b) => new Date(b.started_at || 0) - new Date(a.started_at || 0));
+
+  const countEl = document.getElementById('sessionsCountLabel');
+  if (countEl) {
+    countEl.textContent = `${list.length} ${list.length === 1 ? 'sesión registrada' : 'sesiones registradas'}`;
+  }
+
+  if (list.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding:12px;">Todavía no hay sesiones registradas. Empieza a responder y aparecerán aquí automáticamente.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = list.slice(0, 20).map(s => {
+    const isCurrent = s.session_id === currentSession.session_id;
+    const dt = new Date(s.started_at || `${s.study_date}T12:00:00Z`);
+    const dateFmt = isNaN(dt)
+      ? s.study_date
+      : `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    const acc = s.total > 0 ? `${Math.round((s.ok / s.total) * 100)}%` : '—';
+    return `<tr>
+      <td><strong>${escapeHtml(dateFmt)}</strong>${isCurrent ? '<span class="session-live-badge">En curso</span>' : ''}</td>
+      <td>${fmtDuration(s.seconds)}</td>
+      <td>${s.ok}/${s.total}</td>
+      <td><strong>${acc}</strong></td>
+      <td class="muted">${escapeHtml(s.device_label || 'Web')}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderEvolutionChart(dailyMap) {
+  const wrap = document.getElementById('evolutionChartWrap');
+  const days = [];
+  const d = new Date();
+  for (let i = 13; i >= 0; i--) {
+    const dt = new Date(d.getFullYear(), d.getMonth(), d.getDate() - i);
+    const key = todayKey(dt);
+    const label = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    const rec = dailyMap[key] || { seconds: 0, ok: 0, total: 0 };
+    const val = state.chartMetric === 'acc'
+      ? (rec.total > 0 ? Math.round((rec.ok / rec.total) * 100) : null)
+      : state.chartMetric === 'mins'
+        ? Math.round((rec.seconds || 0) / 60 * 10) / 10
+        : (rec.total || 0);
+    days.push({ key, label, rec, val });
+  }
+
+  const W = 860, H = 148, padL = 36, padR = 12, padT = 14, padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const maxVal = state.chartMetric === 'acc'
+    ? 100
+    : Math.max(5, ...days.map(x => x.val || 0));
+
+  const stepX = plotW / days.length;
+  const barW = Math.min(34, stepX * 0.56);
+
+  let gridSvg = '';
+  const ticks = state.chartMetric === 'acc' ? [0, 50, 100] : [0, Math.round(maxVal / 2), Math.ceil(maxVal)];
+  ticks.forEach(t => {
+    const y = padT + plotH - (t / maxVal) * plotH;
+    const lbl = state.chartMetric === 'acc' ? `${t}%` : `${t}`;
+    gridSvg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#ecf0f1" stroke-width="1"/>`;
+    gridSvg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" font-size="9.5" fill="#7f8c8d">${lbl}</text>`;
+  });
+
+  let barsSvg = '';
+  const linePts = [];
+  days.forEach((day, idx) => {
+    const cx = padL + idx * stepX + stepX / 2;
+    const x = cx - barW / 2;
+    const v = day.val;
+    const unit = state.chartMetric === 'acc' ? '%' : (state.chartMetric === 'mins' ? ' min' : ' resp.');
+    const tip = `${day.label}: ${v !== null ? v + unit : 'sin actividad'} (${fmtShortMin(day.rec.seconds)}, ${day.rec.ok}/${day.rec.total})`;
+
+    if (v !== null && v > 0) {
+      const h = Math.max(3, (v / maxVal) * plotH);
+      const y = padT + plotH - h;
+      const fill = state.chartMetric === 'acc'
+        ? (v >= 75 ? '#27ae60' : v >= 50 ? '#f1c40f' : '#e74c3c')
+        : '#2980b9';
+      barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}" opacity="0.85"><title>${tip}</title></rect>`;
+      barsSvg += `<text x="${cx.toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="600" fill="#2c3e50">${v}${state.chartMetric === 'acc' ? '%' : ''}</text>`;
+      if (state.chartMetric === 'acc') linePts.push(`${cx.toFixed(1)},${y.toFixed(1)}`);
+    } else {
+      barsSvg += `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" fill="#e5e8e8"><title>${tip}</title></rect>`;
+    }
+
+    barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="${idx === days.length - 1 ? '#1a5276' : '#666'}" font-weight="${idx === days.length - 1 ? '700' : '400'}">${day.label}</text>`;
+  });
+
+  const trendSvg = linePts.length >= 2
+    ? `<polyline fill="none" stroke="#1a5276" stroke-width="1.8" stroke-dasharray="3,2" points="${linePts.join(' ')}"/>`
+    : '';
+
+  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${barsSvg}${trendSvg}</svg>`;
+}
+
+// Active timer tick (1s) — pauses automatically when tab is hidden or idle > 60s
+let tickCounter = 0;
+function markActivity() { state.lastActivityTs = Date.now(); }
+['click', 'keydown', 'mousemove', 'touchstart'].forEach(ev => document.addEventListener(ev, markActivity, { passive: true }));
+
+setInterval(() => {
+  const isIdle = (Date.now() - state.lastActivityTs) > 60000;
+  const active = !document.hidden && !isIdle;
+  const pill = document.getElementById('timerStatePill');
+  if (pill) {
+    pill.textContent = active ? '● Activo' : '❚❚ Pausa';
+    pill.classList.toggle('paused', !active);
+  }
+  if (!active) return;
+
+  const tk = todayKey();
+  if (currentSession.study_date !== tk) {
+    flushSessionKeepalive();
+    currentSession = createFreshSession();
+  }
+
+  currentSession.seconds += 1;
+  const lvl = (state.currentWord && ['A1', 'A2', 'B1'].includes(state.currentWord.level))
+    ? state.currentWord.level
+    : (['A1', 'A2', 'B1'].includes(state.level) ? state.level : 'A1');
+  const lvlKey = `${lvl.toLowerCase()}_sec`;
+  currentSession[lvlKey] = (currentSession[lvlKey] || 0) + 1;
+  currentSession.ended_at = new Date().toISOString();
+  currentSession.updated_at = currentSession.ended_at;
+  sessionDirty = true;
+
+  const agg = computeAggregatedStats();
+  const today = agg.daily[tk] || { seconds: 0 };
+  document.getElementById('statTotalTime').textContent = fmtDuration(agg.totalSeconds);
+  document.getElementById('statTodayTime').textContent =
+    `Hoy: ${fmtDuration(today.seconds)} · Sesión: ${fmtDuration(currentSession.seconds)}`;
+
+  tickCounter++;
+  if (tickCounter % 15 === 0) {
+    persistLocal();
+    renderTemporalStats();
+    renderSessionsHistory();
+    pushIncrementalCloud();
+  }
+}, 1000);
+
+// Flush immediately on hide/close, and pull fresh cloud data when returning to the tab
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    flushSessionKeepalive();
+  } else {
+    state.lastActivityTs = Date.now();
+    if (sbClient && sbUser) fullCloudSync();
+  }
+});
+window.addEventListener('pagehide', flushSessionKeepalive);
+window.addEventListener('beforeunload', flushSessionKeepalive);
+
+// ===== Modals (Auth & Supabase Config) =====
+function openModal(id) {
+  document.getElementById(id).classList.add('open');
+}
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+}
+function showModalMsg(elId, type, text) {
+  const el = document.getElementById(elId);
+  el.className = `modal-msg ${type}`;
+  el.textContent = text;
+}
+
+document.getElementById('cloudLoginBtn').addEventListener('click', () => {
+  document.getElementById('authMsg').className = 'modal-msg';
+  openModal('authModal');
+});
+document.getElementById('authCloseBtn').addEventListener('click', () => closeModal('authModal'));
+
+document.getElementById('authSignInBtn').addEventListener('click', async () => {
+  if (!sbClient) return;
+  const email = document.getElementById('authEmail').value.trim();
+  const password = document.getElementById('authPassword').value;
+  if (!email || !password) {
+    showModalMsg('authMsg', 'err', 'Introduce email y contraseña.');
+    return;
+  }
+  showModalMsg('authMsg', 'ok', 'Iniciando sesión...');
+  const { error } = await sbClient.auth.signInWithPassword({ email, password });
+  if (error) {
+    showModalMsg('authMsg', 'err', error.message);
+    return;
+  }
+  closeModal('authModal');
+  await fullCloudSync();
+});
+
+document.getElementById('authSignUpBtn').addEventListener('click', async () => {
+  if (!sbClient) return;
+  const email = document.getElementById('authEmail').value.trim();
+  const password = document.getElementById('authPassword').value;
+  if (!email || password.length < 6) {
+    showModalMsg('authMsg', 'err', 'Introduce un email válido y contraseña de al menos 6 caracteres.');
+    return;
+  }
+  showModalMsg('authMsg', 'ok', 'Creando cuenta...');
+  const { data, error } = await sbClient.auth.signUp({ email, password });
+  if (error) {
+    showModalMsg('authMsg', 'err', error.message);
+    return;
+  }
+  if (data.session) {
+    closeModal('authModal');
+    await fullCloudSync();
+  } else {
+    showModalMsg('authMsg', 'ok', 'Cuenta creada. Revisa tu email para confirmar y luego pulsa "Entrar".');
+  }
+});
+
+document.getElementById('cloudSyncNowBtn').addEventListener('click', () => fullCloudSync());
+document.getElementById('cloudLogoutBtn').addEventListener('click', async () => {
+  if (!sbClient) return;
+  flushSessionKeepalive();
+  await sbClient.auth.signOut();
+  sbUser = null;
+  sbAccessToken = null;
+  updateCloudButtons();
+});
+
+document.getElementById('cloudConfigBtn').addEventListener('click', () => {
+  const cfg = getCloudConfig();
+  document.getElementById('cfgUrl').value = cfg.url;
+  document.getElementById('cfgKey').value = cfg.key;
+  document.getElementById('cfgMsg').className = 'modal-msg';
+  openModal('configModal');
+});
+document.getElementById('cfgCloseBtn').addEventListener('click', () => closeModal('configModal'));
+document.getElementById('cfgSaveBtn').addEventListener('click', async () => {
+  const url = document.getElementById('cfgUrl').value.trim().replace(/\/+$/, '');
+  const key = document.getElementById('cfgKey').value.trim();
+  if (!url || !key) {
+    showModalMsg('cfgMsg', 'err', 'Rellena tanto la Project URL como la Publishable/Anon Key.');
+    return;
+  }
+  localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ url, key }));
+  closeModal('configModal');
+  await initSupabase();
+});
+
+// ===== Trainer Event Listeners =====
+document.querySelectorAll('#chartMetricButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#chartMetricButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.chartMetric = btn.dataset.metric;
+    renderTemporalStats();
+  });
+});
+
+document.querySelectorAll('#levelButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#levelButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.level = btn.dataset.level;
+    updateScoreboard();
+    loadNextCard();
+  });
+});
+
+document.querySelectorAll('#typeButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#typeButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.wtype = btn.dataset.wtype;
+    updateScoreboard();
+    renderDBTable();
+    loadNextCard();
+  });
+});
+
+document.querySelectorAll('#modeButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#modeButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.mode = btn.dataset.mode;
+    loadNextCard();
+  });
+});
+
+document.querySelectorAll('#dirButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#dirButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.dir = btn.dataset.dir;
+    loadNextCard();
+  });
+});
+
+document.getElementById('smartRepeat').addEventListener('change', e => {
+  state.smartRepeat = e.target.checked;
+});
+
+document.getElementById('resetSessionBtn').addEventListener('click', () => {
+  flushSessionKeepalive();
+  currentSession = createFreshSession();
+  state.session = { A1: { ok: 0, total: 0 }, A2: { ok: 0, total: 0 }, B1: { ok: 0, total: 0 }, streak: 0 };
+  updateScoreboard();
+  renderTemporalStats();
+  renderSessionsHistory();
+  loadNextCard();
+});
+
+document.getElementById('speakBtn').addEventListener('click', () => {
+  if (state.currentWord) speakGerman(state.currentWord.de);
+});
+
+document.getElementById('hintBtn').addEventListener('click', () => {
+  document.getElementById('hintBox').classList.toggle('visible');
+});
+
+document.getElementById('nextBtn').addEventListener('click', loadNextCard);
+document.getElementById('checkTypeBtn').addEventListener('click', handleTypeSubmit);
+document.getElementById('typeInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); handleTypeSubmit(); }
+});
+
+document.querySelectorAll('.umlaut-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const inp = document.getElementById('typeInput');
+    if (inp.disabled) return;
+    const pos = inp.selectionStart || inp.value.length;
+    inp.value = inp.value.slice(0, pos) + btn.dataset.char + inp.value.slice(pos);
+    inp.focus();
+    inp.setSelectionRange(pos + 1, pos + 1);
+  });
+});
+
+document.getElementById('revealBtn').addEventListener('click', revealFlashcard);
+document.querySelectorAll('#flashGradeBtns button').forEach(btn => {
+  btn.addEventListener('click', () => handleFlashGrade(btn.dataset.flash));
+});
+
+document.querySelectorAll('#dbFilterButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#dbFilterButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.dbFilter = btn.dataset.dbfilter;
+    renderDBTable();
+  });
+});
+
+document.getElementById('dbSearch').addEventListener('input', renderDBTable);
+
+document.getElementById('exportDbBtn').addEventListener('click', () => {
+  persistLocal();
+  const payload = {
+    version: 4,
+    updatedAt: new Date().toISOString(),
+    words: db,
+    sessions: sessions
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'goethe_vokabeltrainer_db.json';
+  a.click();
+});
+
+document.getElementById('importDbBtn').addEventListener('click', () => {
+  document.getElementById('importFileInput').click();
+});
+
+document.getElementById('importFileInput').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async ev => {
+    try {
+      const parsed = JSON.parse(ev.target.result);
+      const incomingWords = parsed.words && typeof parsed.words === 'object' ? parsed.words : parsed;
+      db = mergeDBs(db, incomingWords);
+
+      if (parsed.sessions && typeof parsed.sessions === 'object') {
+        sessions = mergeSessions(sessions, parsed.sessions);
+      } else if (parsed.stats && parsed.stats.daily) {
+        const migrated = {};
+        for (const [dayStr, d] of Object.entries(parsed.stats.daily)) {
+          const sid = deterministicUUID(`import-${dayStr}`);
+          migrated[sid] = {
+            session_id: sid,
+            study_date: dayStr,
+            device_label: 'Importado JSON',
+            started_at: `${dayStr}T12:00:00.000Z`,
+            ended_at: `${dayStr}T12:00:00.000Z`,
+            seconds: d.seconds || 0,
+            a1_sec: d.A1_sec || 0,
+            a2_sec: d.A2_sec || 0,
+            b1_sec: d.B1_sec || 0,
+            ok: d.ok || 0,
+            total: d.total || 0,
+            a1_ok: d.A1_ok || 0,
+            a1_tot: d.A1_tot || 0,
+            a2_ok: d.A2_ok || 0,
+            a2_tot: d.A2_tot || 0,
+            b1_ok: d.B1_ok || 0,
+            b1_tot: d.B1_tot || 0,
+            updated_at: new Date().toISOString()
+          };
+        }
+        sessions = mergeSessions(sessions, migrated);
+      }
+
+      persistLocal();
+      updateScoreboard();
+      renderTemporalStats();
+      renderSessionsHistory();
+      renderDBTable();
+      if (sbClient && sbUser) await fullCloudSync();
+      alert('Progreso y sesiones importados y fusionados correctamente.');
+    } catch (err) {
+      alert('El archivo JSON no es válido.');
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+document.getElementById('resetDbBtn').addEventListener('click', async () => {
+  if (!confirm('¿Seguro que quieres borrar toda tu base de datos de progreso, fallos y sesiones (también en la nube si estás conectado)?')) return;
+  db = {};
+  sessions = {};
+  currentSession = createFreshSession();
+  state.session = { A1: { ok: 0, total: 0 }, A2: { ok: 0, total: 0 }, B1: { ok: 0, total: 0 }, streak: 0 };
+  dirtyWords.clear();
+  sessionDirty = false;
+  try {
+    localStorage.removeItem(DB_KEY);
+    localStorage.removeItem(SESSIONS_KEY);
+    localStorage.removeItem(LEGACY_STATS_KEY);
+  } catch (e) {}
+
+  if (sbClient && sbUser) {
+    try {
+      await Promise.all([
+        sbClient.from('word_progress').delete().eq('user_id', sbUser.id),
+        sbClient.from('study_sessions').delete().eq('user_id', sbUser.id)
+      ]);
+    } catch (e) {}
+  }
+
+  updateScoreboard();
+  renderTemporalStats();
+  renderSessionsHistory();
+  renderDBTable();
+  loadNextCard();
+});
+
+document.addEventListener('keydown', e => {
+  if (document.activeElement && (document.activeElement.tagName === 'INPUT')) return;
+  if (document.querySelector('.modal-backdrop.open')) {
+    if (e.key === 'Escape') {
+      closeModal('authModal');
+      closeModal('configModal');
+    }
+    return;
+  }
+  if (e.key === 'h' || e.key === 'H') {
+    if (state.currentWord && state.currentWord.ex) {
+      document.getElementById('hintBox').classList.toggle('visible');
+    }
+  } else if (e.key === 'r' || e.key === 'R') {
+    if (state.currentWord) speakGerman(state.currentWord.de);
+  } else if (e.key === 'Enter' && state.answered) {
+    loadNextCard();
+  } else if (state.mode === 'mc' && !state.answered && ['1', '2', '3', '4'].includes(e.key)) {
+    const btns = document.querySelectorAll('#mcArea .option-btn');
+    const target = btns[parseInt(e.key, 10) - 1];
+    if (target) target.click();
+  } else if (state.mode === 'flash') {
+    const revealed = document.getElementById('flashGradeBtns').style.display !== 'none';
+    if (!revealed && e.code === 'Space') {
+      e.preventDefault();
+      revealFlashcard();
+    } else if (revealed && e.key === '1') {
+      handleFlashGrade('wrong');
+    } else if (revealed && e.key === '2') {
+      handleFlashGrade('hard');
+    } else if (revealed && e.key === '3') {
+      handleFlashGrade('correct');
+    }
+  }
+});
+
+// ===== Init =====
+updateScoreboard();
+renderTemporalStats();
+renderSessionsHistory();
+renderDBTable();
+loadNextCard();
+initSupabase();
