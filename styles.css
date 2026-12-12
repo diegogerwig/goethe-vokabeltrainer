@@ -704,10 +704,12 @@
     overflow-x: auto;
   }
   .timer-pill {
-    font-size: 0.72em;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 10px;
+    font-size: 1.05em;
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: 0;
+    padding: 2px 8px;
+    border-radius: 12px;
     background: var(--success-bg);
     color: var(--success);
   }

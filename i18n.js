@@ -151,8 +151,8 @@ const I18N = {
     statHistTotal: '{ok}/{tot} Antworten erfasst',
     timerPause: '❚❚ Pause',
     timerWaitNext: '❚❚ Warte auf weiter',
-    timerCap: '❚❚ Max. {max}s',
-    timerWord: '● Wort: {sec}s / {max}s',
+    timerCap: '❚❚ MAX: {max} sek',
+    timerWord: '● WORT: {sec} / {max} sek',
     timerPillTitle: 'Effektive Lernzeit: zählt nur beim Beantworten, maximal 15 s pro Wort',
 
     // Chart
@@ -380,8 +380,8 @@ const I18N = {
     statHistTotal: '{ok}/{tot} respuestas registradas',
     timerPause: '❚❚ Pausa',
     timerWaitNext: '❚❚ Esperando siguiente',
-    timerCap: '❚❚ Tope {max}s',
-    timerWord: '● Palabra: {sec}s / {max}s',
+    timerCap: '❚❚ MÁX: {max} seg',
+    timerWord: '● PALABRA: {sec} / {max} seg',
     timerPillTitle: 'Tiempo efectivo: solo suma al responder, con un máximo de 15 s por palabra',
 
     // Chart
