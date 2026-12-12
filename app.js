@@ -1019,17 +1019,21 @@ function checkTypedAnswer(input, expectedRaw) {
   return alts.some(a => a === userNorm || expandDe(a) === userExp);
 }
 
-function speakGerman(text) {
+function speakGerman(text, queue = false) {
   if (!('speechSynthesis' in window) || !text) return;
   const clean = text.replace(/\([^)]*\)/g, '').replace(/,\s*[¨\-a-z]+/g, '').trim();
   if (!clean) return;
-  window.speechSynthesis.cancel();
+  if (!queue) window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(clean);
   u.lang = 'de-DE';
   u.rate = 0.92;
-  setTimeout(() => {
+  if (queue) {
     try { window.speechSynthesis.speak(u); } catch (e) {}
-  }, 60);
+  } else {
+    setTimeout(() => {
+      try { window.speechSynthesis.speak(u); } catch (e) {}
+    }, 60);
+  }
 }
 
 function formatGrade(ok, total) {
@@ -1399,8 +1403,9 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   const exEl = document.getElementById('fbExample');
   const exText = getWordExample(w);
   if (exText) {
-    exEl.innerHTML = `${escapeHtml(t('fbExample', { ex: exText }))} <button type="button" class="btn-mini" id="speakExBtn" style="margin-left:6px;padding:1px 6px;" title="${escapeHtml(t('btnSpeakExampleTitle'))}">🔊</button>`;
-    exEl.style.display = 'block';
+    const labelPrefix = uiLang === 'es' ? 'Ejemplo:' : 'Beispiel:';
+    exEl.innerHTML = `<span class="fb-example-text"><strong>💬 ${labelPrefix}</strong> ${escapeHtml(exText)}</span><button type="button" class="btn-mini" id="speakExBtn" style="flex-shrink:0;" title="${escapeHtml(t('btnSpeakExampleTitle'))}">🔊</button>`;
+    exEl.style.display = 'flex';
     const exBtn = document.getElementById('speakExBtn');
     if (exBtn) exBtn.addEventListener('click', () => speakGerman(exText));
   } else {
@@ -1410,9 +1415,12 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   document.getElementById('nextBtn').style.display = showNext ? 'inline-block' : 'none';
   document.getElementById('speakBtn').style.display = 'inline-block';
 
-  // In ES -> DE mode, auto-pronounce the German answer once revealed/answered
+  // Auto-play German example sentence audio (in ES -> DE, speak the German word first, then queue the example)
   if (state.currentDir === 'es-de') {
-    speakGerman(w.de);
+    speakGerman(w.de, false);
+    if (exText) setTimeout(() => speakGerman(exText, true), 120);
+  } else if (exText) {
+    speakGerman(exText, false);
   }
 }
 

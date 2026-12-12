@@ -555,7 +555,26 @@
     margin-right: 4px;
     color: var(--primary);
   }
-  .fb-example { font-size: 0.86em; color: var(--text-muted); margin-top: 4px; font-style: italic; }
+  .fb-example {
+    font-size: 1.04em;
+    color: #f2f7fc;
+    background: rgba(18, 24, 34, 0.42);
+    border: 1px solid rgba(140, 196, 240, 0.35);
+    border-left: 3.5px solid var(--primary);
+    border-radius: 6px;
+    padding: 8px 11px;
+    margin-top: 9px;
+    font-style: normal;
+    line-height: 1.4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .fb-example-text strong {
+    color: var(--primary);
+    font-weight: 700;
+  }
 
   .db-toolbar {
     display: flex;
