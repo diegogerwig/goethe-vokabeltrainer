@@ -224,7 +224,14 @@ const I18N = {
     cfgMissing: 'Bitte sowohl Project URL als auch Publishable/Anon Key ausfüllen.',
     importOk: 'Fortschritt und Sitzungen erfolgreich importiert und zusammengeführt.',
     importErr: 'Die JSON-Datei ist ungültig.',
-    confirmResetDb: 'Möchtest du wirklich deinen gesamten Lernfortschritt, alle Fehler und Sitzungen (auch in der Cloud) löschen?'
+    confirmResetDb: 'Möchtest du wirklich deinen gesamten Lernfortschritt, alle Fehler und Sitzungen (auch in der Cloud) löschen?',
+    resetModalTitle: '⚠️ Datenbank zurücksetzen',
+    resetModalDesc: 'Wähle aus, für welchen Benutzer Fortschritt, Fehler und Sitzungen dauerhaft gelöscht werden sollen:',
+    resetTargetLabel: 'Benutzer auswählen',
+    resetOptionAll: '⚠️ Alle Benutzer (gesamte Familie)',
+    resetCancelBtn: 'Abbrechen',
+    resetConfirmBtn: 'Dauerhaft löschen',
+    resetDoneMsg: 'Datenbank erfolgreich zurückgesetzt.'
   },
 
   es: {
@@ -446,7 +453,14 @@ const I18N = {
     cfgMissing: 'Rellena tanto la Project URL como la Publishable/Anon Key.',
     importOk: 'Progreso y sesiones importados y fusionados correctamente.',
     importErr: 'El archivo JSON no es válido.',
-    confirmResetDb: '¿Seguro que quieres borrar toda tu base de datos de progreso, fallos y sesiones (también en la nube si estás conectado)?'
+    confirmResetDb: '¿Seguro que quieres borrar toda tu base de datos de progreso, fallos y sesiones (también en la nube si estás conectado)?',
+    resetModalTitle: '⚠️ Reiniciar base de datos',
+    resetModalDesc: 'Elige para qué usuario quieres borrar permanentemente todo el progreso, fallos y sesiones:',
+    resetTargetLabel: 'Seleccionar usuario',
+    resetOptionAll: '⚠️ Todos los usuarios',
+    resetCancelBtn: 'Cancelar',
+    resetConfirmBtn: 'Borrar definitivamente',
+    resetDoneMsg: 'Base de datos reiniciada correctamente.'
   }
 };
 

@@ -1955,40 +1955,111 @@ document.getElementById('importFileInput').addEventListener('change', e => {
   e.target.value = '';
 });
 
-document.getElementById('resetDbBtn').addEventListener('click', async () => {
-  if (!confirm(t('confirmResetDb'))) return;
-  db = {};
-  sessions = {};
-  currentSession = createFreshSession();
-  state.session = { A0: { ok: 0, total: 0 }, 'A0+': { ok: 0, total: 0 }, A1: { ok: 0, total: 0 }, A2: { ok: 0, total: 0 }, B1: { ok: 0, total: 0 }, streak: 0 };
-  dirtyWords.clear();
-  sessionDirty = false;
-  const uid = sbUser ? sbUser.id : null;
-  try {
-    localStorage.removeItem(getScopedKey(DB_KEY, uid));
-    localStorage.removeItem(getScopedKey(SESSIONS_KEY, uid));
-    if (!uid || isMasterAccount()) {
-      localStorage.removeItem(DB_KEY);
-      localStorage.removeItem(SESSIONS_KEY);
-      localStorage.removeItem(LEGACY_STATS_KEY);
-    }
-  } catch (e) {}
+async function executeDatabaseReset(targetUid) {
+  // targetUid: 'ALL' | specific user_id | null (offline local)
+  const resetOwn = !targetUid || targetUid === 'ALL' || (sbUser && targetUid === sbUser.id);
+  const resetOtherIds = [];
+  if (targetUid === 'ALL') {
+    masterProfiles.forEach(p => { if (!sbUser || p.user_id !== sbUser.id) resetOtherIds.push(p.user_id); });
+  } else if (targetUid && (!sbUser || targetUid !== sbUser.id)) {
+    resetOtherIds.push(targetUid);
+  }
 
   if (sbClient && sbUser) {
     try {
-      await Promise.all([
-        sbClient.from('word_progress').delete().eq('user_id', sbUser.id),
-        sbClient.from('study_sessions').delete().eq('user_id', sbUser.id)
-      ]);
-    } catch (e) {}
+      if (targetUid === 'ALL') {
+        const allIds = masterProfiles.map(p => p.user_id);
+        if (!allIds.includes(sbUser.id)) allIds.push(sbUser.id);
+        const [r1, r2] = await Promise.all([
+          sbClient.from('word_progress').delete().in('user_id', allIds),
+          sbClient.from('study_sessions').delete().in('user_id', allIds)
+        ]);
+        if (r1.error) throw r1.error;
+        if (r2.error) throw r2.error;
+      } else {
+        const uid = targetUid || sbUser.id;
+        const [r1, r2] = await Promise.all([
+          sbClient.from('word_progress').delete().eq('user_id', uid),
+          sbClient.from('study_sessions').delete().eq('user_id', uid)
+        ]);
+        if (r1.error) throw r1.error;
+        if (r2.error) throw r2.error;
+      }
+    } catch (err) {
+      alert(err.message || String(err));
+      return false;
+    }
   }
 
+  // Clear localStorage for affected user(s)
+  if (resetOwn) {
+    const uid = sbUser ? sbUser.id : null;
+    try {
+      localStorage.removeItem(getScopedKey(DB_KEY, uid));
+      localStorage.removeItem(getScopedKey(SESSIONS_KEY, uid));
+      if (!uid || isMasterAccount()) {
+        localStorage.removeItem(DB_KEY);
+        localStorage.removeItem(SESSIONS_KEY);
+        localStorage.removeItem(LEGACY_STATS_KEY);
+      }
+    } catch (e) {}
+    resetInMemoryProgressForUser(uid);
+  }
+  for (const oid of resetOtherIds) {
+    try {
+      localStorage.removeItem(getScopedKey(DB_KEY, oid));
+      localStorage.removeItem(getScopedKey(SESSIONS_KEY, oid));
+    } catch (e) {}
+    if (viewingUser && viewingUser.user_id === oid) {
+      viewDb = {};
+      viewSessions = {};
+    }
+  }
+
+  if (isMasterAccount()) {
+    await loadMasterProfiles();
+  }
+  updateProgressiveButtonLabel();
   updateScoreboard();
   renderTemporalStats();
   renderSessionsHistory();
   renderDBTable();
-  loadNextCard();
+  if (!viewingUser) loadNextCard();
+  return true;
+}
+
+document.getElementById('resetDbBtn').addEventListener('click', async () => {
+  if (isMasterAccount() && masterProfiles.length > 1) {
+    const sel = document.getElementById('resetTargetSelect');
+    const defaultVal = viewingUser ? viewingUser.user_id : sbUser.id;
+    sel.innerHTML = masterProfiles.map(p => {
+      const name = p.friendly_name || p.display_name || p.email;
+      const lvl = p.current_level || getProgressiveTrack(p.email)[0];
+      return `<option value="${escapeHtml(p.user_id)}"${p.user_id === defaultVal ? ' selected' : ''}>${escapeHtml(`${name} · ${lvl} (${p.email})`)}</option>`;
+    }).join('') + `<option value="ALL">${escapeHtml(t('resetOptionAll'))}</option>`;
+    document.getElementById('resetMsg').className = 'modal-msg';
+    openModal('resetDbModal');
+    return;
+  }
+
+  if (!confirm(t('confirmResetDb'))) return;
+  await executeDatabaseReset(sbUser ? sbUser.id : null);
 });
+
+const resetCloseBtn = document.getElementById('resetCloseBtn');
+if (resetCloseBtn) resetCloseBtn.addEventListener('click', () => closeModal('resetDbModal'));
+const resetCancelBtn = document.getElementById('resetCancelBtn');
+if (resetCancelBtn) resetCancelBtn.addEventListener('click', () => closeModal('resetDbModal'));
+const resetConfirmBtn = document.getElementById('resetConfirmBtn');
+if (resetConfirmBtn) {
+  resetConfirmBtn.addEventListener('click', async () => {
+    const targetUid = document.getElementById('resetTargetSelect').value;
+    const ok = await executeDatabaseReset(targetUid);
+    if (ok) {
+      closeModal('resetDbModal');
+    }
+  });
+}
 
 document.addEventListener('keydown', e => {
   if (document.activeElement && (document.activeElement.tagName === 'INPUT')) return;
@@ -1996,6 +2067,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       closeModal('authModal');
       closeModal('configModal');
+      closeModal('resetDbModal');
     }
     return;
   }
@@ -2140,7 +2212,8 @@ function updateMasterViewUI() {
   const textEl = document.getElementById('masterViewText');
   const controls = document.querySelector('.controls-card');
   const trainer = document.querySelector('.trainer-card');
-  const dbActions = ['exportDbBtn', 'importDbBtn', 'resetDbBtn'];
+  const dbActions = ['exportDbBtn', 'importDbBtn'];
+  if (!isMasterAccount()) dbActions.push('resetDbBtn');
 
   if (viewingUser) {
     pauseCardTimer();

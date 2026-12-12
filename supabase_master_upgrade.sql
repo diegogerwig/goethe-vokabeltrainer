@@ -80,3 +80,22 @@ create policy "study_sessions_select_own"
     (select auth.uid()) = user_id
     or lower(coalesce((select auth.jwt()) ->> 'email', '')) = 'diegogerwig@gmail.com'
   );
+
+-- 4. Permitir al usuario master (diegogerwig@gmail.com) reiniciar la BD de cualquier usuario o de todos
+drop policy if exists "word_progress_delete_own" on public.word_progress;
+create policy "word_progress_delete_own"
+  on public.word_progress for delete
+  to authenticated
+  using (
+    (select auth.uid()) = user_id
+    or lower(coalesce((select auth.jwt()) ->> 'email', '')) = 'diegogerwig@gmail.com'
+  );
+
+drop policy if exists "study_sessions_delete_own" on public.study_sessions;
+create policy "study_sessions_delete_own"
+  on public.study_sessions for delete
+  to authenticated
+  using (
+    (select auth.uid()) = user_id
+    or lower(coalesce((select auth.jwt()) ->> 'email', '')) = 'diegogerwig@gmail.com'
+  );
