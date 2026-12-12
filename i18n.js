@@ -6,8 +6,8 @@ const LANG_KEY = 'goethe_vokabeltrainer_lang_v1';
 
 const I18N = {
   de: {
-    pageTitle: 'Goethe-Zertifikat Vokabeltrainer — A1 · A2 · B1',
-    h1: 'Goethe-Zertifikat Vokabeltrainer (A1 · A2 · B1)',
+    pageTitle: 'Goethe-Zertifikat Vokabeltrainer — A0 · A1 · A2 · B1',
+    h1: 'Goethe-Zertifikat Vokabeltrainer (A0 · A1 · A2 · B1)',
     langSwitchTitle: 'Sprache der Oberfläche wechseln (Deutsch / Spanisch)',
 
     // Sync bar
@@ -31,8 +31,10 @@ const I18N = {
 
     // Controls
     lblLevel: 'Niveau:',
-    lvlAll: 'Alle (A1–B1)',
-    lvlAllTitle: 'Wörter aus allen Niveaus (A1, A2 und B1) üben',
+    lvlAll: 'Alle (A0–B1)',
+    lvlAllTitle: 'Wörter aus allen Niveaus (A0, A0+, A1, A2 und B1) üben',
+    lvlA0Title: 'Start-Niveau (sehr einfach): erste Wörter für den Einstieg und zum Selbstvertrauen aufbauen',
+    lvlA0pTitle: 'Basis-Niveau (leicht): Alltagswörter als Brücke zu Goethe A1',
     lvlA1Title: 'Nur Wortschatz auf Niveau Goethe A1 üben',
     lvlA2Title: 'Nur Wortschatz auf Niveau Goethe A2 üben',
     lvlB1Title: 'Nur Wortschatz auf Niveau Goethe B1 üben',
@@ -218,8 +220,8 @@ const I18N = {
   },
 
   es: {
-    pageTitle: 'Goethe-Zertifikat Vokabeltrainer — A1 · A2 · B1',
-    h1: 'Goethe-Zertifikat Vokabeltrainer (A1 · A2 · B1)',
+    pageTitle: 'Goethe-Zertifikat Vokabeltrainer — A0 · A1 · A2 · B1',
+    h1: 'Goethe-Zertifikat Vokabeltrainer (A0 · A1 · A2 · B1)',
     langSwitchTitle: 'Cambiar el idioma de la interfaz (Alemán / Español)',
 
     // Sync bar
@@ -243,8 +245,10 @@ const I18N = {
 
     // Controls
     lblLevel: 'Nivel:',
-    lvlAll: 'Todos (A1–B1)',
-    lvlAllTitle: 'Practicar palabras de todos los niveles (A1, A2 y B1)',
+    lvlAll: 'Todos (A0–B1)',
+    lvlAllTitle: 'Practicar palabras de todos los niveles (A0, A0+, A1, A2 y B1)',
+    lvlA0Title: 'Iniciación muy básica: primeras palabras para empezar y coger confianza',
+    lvlA0pTitle: 'Iniciación avanzada: vocabulario cotidiano como puente hacia Goethe A1',
     lvlA1Title: 'Practicar solo vocabulario del nivel Goethe A1',
     lvlA2Title: 'Practicar solo vocabulario del nivel Goethe A2',
     lvlB1Title: 'Practicar solo vocabulario del nivel Goethe B1',

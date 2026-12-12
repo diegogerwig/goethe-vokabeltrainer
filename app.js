@@ -70,6 +70,14 @@ function escapeHtml(str) {
 
 const MAX_SECONDS_PER_WORD = 15;
 const MASTERED_BOX = 3; // Box 3/5 (2x richtig in Folge) = beherrscht / dominada
+const ALL_LEVELS = ['A0', 'A0+', 'A1', 'A2', 'B1'];
+
+function lvlDomKey(lvl) {
+  return lvl === 'A0+' ? 'A0p' : lvl;
+}
+function lvlFieldKey(lvl) {
+  return lvl === 'A0+' ? 'a0p' : String(lvl || 'a1').toLowerCase();
+}
 
 // ===== State =====
 let state = {
@@ -88,6 +96,8 @@ let state = {
   cardAccumulatedMs: 0,
   cardResumeTs: null,
   session: {
+    A0: { ok: 0, total: 0 },
+    'A0+': { ok: 0, total: 0 },
     A1: { ok: 0, total: 0 },
     A2: { ok: 0, total: 0 },
     B1: { ok: 0, total: 0 },
@@ -162,11 +172,17 @@ function createFreshSession() {
     started_at: nowIso,
     ended_at: nowIso,
     seconds: 0,
+    a0_sec: 0,
+    a0p_sec: 0,
     a1_sec: 0,
     a2_sec: 0,
     b1_sec: 0,
     ok: 0,
     total: 0,
+    a0_ok: 0,
+    a0_tot: 0,
+    a0p_ok: 0,
+    a0p_tot: 0,
     a1_ok: 0,
     a1_tot: 0,
     a2_ok: 0,
@@ -261,7 +277,7 @@ function computeAggregatedStats() {
   }
 
   let totalSeconds = 0;
-  const levelSeconds = { A1: 0, A2: 0, B1: 0 };
+  const levelSeconds = { A0: 0, 'A0+': 0, A1: 0, A2: 0, B1: 0 };
   const daily = {};
 
   for (const s of Object.values(all)) {
@@ -270,6 +286,8 @@ function computeAggregatedStats() {
     if (sec === 0 && tot === 0) continue;
 
     totalSeconds += sec;
+    levelSeconds.A0 += s.a0_sec || 0;
+    levelSeconds['A0+'] += s.a0p_sec || 0;
     levelSeconds.A1 += s.a1_sec || 0;
     levelSeconds.A2 += s.a2_sec || 0;
     levelSeconds.B1 += s.b1_sec || 0;
@@ -630,13 +648,13 @@ function recordResult(word, outcome) {
     currentSession = createFreshSession();
   }
 
-  const lvlStats = state.session[word.level];
+  const lvlStats = state.session[word.level] || (state.session[word.level] = { ok: 0, total: 0 });
   lvlStats.total += 1;
 
   // Compute effective time spent on this word (only while tab visible, capped at 15s max)
   const wordSeconds = consumeEffectiveCardSeconds();
   currentSession.seconds += wordSeconds;
-  const lvlKey = word.level.toLowerCase();
+  const lvlKey = lvlFieldKey(word.level);
   currentSession[`${lvlKey}_sec`] = (currentSession[`${lvlKey}_sec`] || 0) + wordSeconds;
   currentSession.total += 1;
   currentSession[`${lvlKey}_tot`] = (currentSession[`${lvlKey}_tot`] || 0) + 1;
@@ -805,8 +823,9 @@ function formatGrade(ok, total) {
 
 function updateScoreboard() {
   let gOk = 0, gTot = 0;
-  ['A1', 'A2', 'B1'].forEach(lvl => {
-    const s = state.session[lvl];
+  ALL_LEVELS.forEach(lvl => {
+    const dom = lvlDomKey(lvl);
+    const s = state.session[lvl] || { ok: 0, total: 0 };
     gOk += s.ok;
     gTot += s.total;
 
@@ -823,24 +842,24 @@ function updateScoreboard() {
       if (titleEl) titleEl.textContent = t('scoreLevel', { lvl });
     }
 
-    document.getElementById(`pct-${lvl}`).textContent = pct !== null ? `${pct}%` : '—';
-    document.getElementById(`sub-${lvl}`).textContent = t('scoreSub', {
+    document.getElementById(`pct-${dom}`).textContent = pct !== null ? `${pct}%` : '—';
+    document.getElementById(`sub-${dom}`).textContent = t('scoreSub', {
       ok: s.ok,
       tot: s.total,
       seen: seenCount,
       mastered,
       total: lvlWords.length
     });
-    const gEl = document.getElementById(`grade-${lvl}`);
+    const gEl = document.getElementById(`grade-${dom}`);
     gEl.textContent = g.label;
     gEl.className = `score-grade ${g.cls}`;
 
-    const bar = document.getElementById(`bar-${lvl}`);
+    const bar = document.getElementById(`bar-${dom}`);
     const pctMaster = lvlWords.length ? Math.round((mastered / lvlWords.length) * 100) : 0;
     bar.style.width = pct !== null ? `${pct}%` : `${pctMaster}%`;
     bar.className = `bar-fill ${pct !== null ? (pct >= 75 ? 'good' : pct >= 50 ? 'warn' : 'low') : ''}`;
 
-    box.classList.toggle('selected-level', state.level === lvl || state.level === 'ALL');
+    if (box) box.classList.toggle('selected-level', state.level === lvl || state.level === 'ALL');
   });
 
   const gPct = gTot > 0 ? Math.round((gOk / gTot) * 100) : 0;
@@ -894,7 +913,7 @@ function loadNextCard() {
 
   const lvlBadge = document.getElementById('cardLevelBadge');
   lvlBadge.textContent = word.level;
-  lvlBadge.className = `badge badge-${word.level}`;
+  lvlBadge.className = `badge badge-${lvlDomKey(word.level)}`;
 
   const typeEl = document.getElementById('cardTypeBadge');
   typeEl.textContent = localizeWordType(word.type);
@@ -1126,7 +1145,7 @@ function renderDBTable() {
     list = list.filter(x => x.st.wrong > 0).sort((a, b) => (b.st.wrong - a.st.wrong) || (a.st.box - b.st.box));
   } else if (state.dbFilter === 'mastered') {
     list = list.filter(x => x.st.box >= MASTERED_BOX).sort((a, b) => b.st.ok - a.st.ok);
-  } else if (['A1', 'A2', 'B1'].includes(state.dbFilter)) {
+  } else if (ALL_LEVELS.includes(state.dbFilter)) {
     list = list.filter(x => x.level === state.dbFilter);
   }
 
@@ -1151,7 +1170,7 @@ function renderDBTable() {
         else statusHtml = escapeHtml(t('statusProgress'));
       }
       return `<tr>
-        <td><span class="badge badge-${w.level}">${w.level}</span></td>
+        <td><span class="badge badge-${lvlDomKey(w.level)}">${w.level}</span></td>
         <td class="muted">${escapeHtml(localizeWordType(w.type))}</td>
         <td><strong>${escapeHtml(w.de)}</strong></td>
         <td>${escapeHtml(w.es)}</td>
@@ -1226,16 +1245,19 @@ function renderTemporalStats() {
     session: fmtDuration(currentSession.seconds)
   });
 
+  const sA0 = agg.levelSeconds.A0 || 0;
+  const sA0p = agg.levelSeconds['A0+'] || 0;
   const sA1 = agg.levelSeconds.A1 || 0;
   const sA2 = agg.levelSeconds.A2 || 0;
   const sB1 = agg.levelSeconds.B1 || 0;
-  const maxLvl = Math.max(1, sA1, sA2, sB1);
-  document.getElementById('tval-A1').textContent = fmtShortMin(sA1);
-  document.getElementById('tval-A2').textContent = fmtShortMin(sA2);
-  document.getElementById('tval-B1').textContent = fmtShortMin(sB1);
-  document.getElementById('tbar-A1').style.width = `${Math.round((sA1 / maxLvl) * 100)}%`;
-  document.getElementById('tbar-A2').style.width = `${Math.round((sA2 / maxLvl) * 100)}%`;
-  document.getElementById('tbar-B1').style.width = `${Math.round((sB1 / maxLvl) * 100)}%`;
+  const maxLvl = Math.max(1, sA0, sA0p, sA1, sA2, sB1);
+  const lvlVals = { A0: sA0, A0p: sA0p, A1: sA1, A2: sA2, B1: sB1 };
+  for (const [k, v] of Object.entries(lvlVals)) {
+    const valEl = document.getElementById(`tval-${k}`);
+    const barEl = document.getElementById(`tbar-${k}`);
+    if (valEl) valEl.textContent = fmtShortMin(v);
+    if (barEl) barEl.style.width = `${Math.round((v / maxLvl) * 100)}%`;
+  }
 
   const { totalDays, streak } = computeDayStreak(agg.daily);
   document.getElementById('statDaysCount').textContent = `${totalDays} ${totalDays === 1 ? t('daySingular') : t('dayPlural')}`;
@@ -1595,7 +1617,7 @@ document.getElementById('smartRepeat').addEventListener('change', e => {
 document.getElementById('resetSessionBtn').addEventListener('click', () => {
   flushSessionKeepalive();
   currentSession = createFreshSession();
-  state.session = { A1: { ok: 0, total: 0 }, A2: { ok: 0, total: 0 }, B1: { ok: 0, total: 0 }, streak: 0 };
+  state.session = { A0: { ok: 0, total: 0 }, 'A0+': { ok: 0, total: 0 }, A1: { ok: 0, total: 0 }, A2: { ok: 0, total: 0 }, B1: { ok: 0, total: 0 }, streak: 0 };
   updateScoreboard();
   renderTemporalStats();
   renderSessionsHistory();
@@ -1722,7 +1744,7 @@ document.getElementById('resetDbBtn').addEventListener('click', async () => {
   db = {};
   sessions = {};
   currentSession = createFreshSession();
-  state.session = { A1: { ok: 0, total: 0 }, A2: { ok: 0, total: 0 }, B1: { ok: 0, total: 0 }, streak: 0 };
+  state.session = { A0: { ok: 0, total: 0 }, 'A0+': { ok: 0, total: 0 }, A1: { ok: 0, total: 0 }, A2: { ok: 0, total: 0 }, B1: { ok: 0, total: 0 }, streak: 0 };
   dirtyWords.clear();
   sessionDirty = false;
   try {
