@@ -893,3 +893,26 @@
   .master-view-banner.visible {
     display: flex;
   }
+
+  .prompt-ipa {
+    font-size: 1.05em;
+    font-weight: 400;
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+    margin-top: -2px;
+    margin-bottom: 8px;
+    min-height: 1.3em;
+  }
+  .fb-ipa {
+    font-size: 0.9em;
+    font-weight: 400;
+    color: var(--text-muted);
+    margin-left: 6px;
+  }
+  .db-ipa {
+    display: block;
+    font-size: 0.84em;
+    color: var(--text-muted);
+    font-weight: 400;
+    margin-top: 1px;
+  }

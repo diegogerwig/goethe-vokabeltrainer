@@ -1164,6 +1164,13 @@ function loadNextCard() {
   const isDeToEs = state.currentDir === 'de-es';
   document.getElementById('promptDir').textContent = isDeToEs ? t('dirLabelDeEs') : t('dirLabelEsDe');
   document.getElementById('promptWord').textContent = isDeToEs ? word.de : word.es;
+  const ipaEl = document.getElementById('promptIpa');
+  if (ipaEl) {
+    const ipaText = (isDeToEs && typeof getGermanIPA === 'function') ? getGermanIPA(word.de) : '';
+    ipaEl.textContent = ipaText;
+    ipaEl.style.display = ipaText ? 'block' : 'none';
+    ipaEl.title = ipaText ? t('ipaTitle') : '';
+  }
   document.getElementById('speakBtn').style.display = isDeToEs ? 'inline-block' : 'none';
 
   const hintBtn = document.getElementById('hintBtn');
@@ -1341,7 +1348,9 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   fb.className = `feedback visible ${type}`;
 
   const prefix = isCorrect === true ? t('fbCorrectPrefix') : (isCorrect === false ? t('fbWrongPrefix') : '');
-  document.getElementById('fbAnswer').textContent = `${prefix}${w.de}  =  ${w.es}`;
+  const ipaStr = typeof getGermanIPA === 'function' ? getGermanIPA(w.de) : '';
+  const ipaSpan = ipaStr ? `<span class="fb-ipa" title="${escapeHtml(t('ipaTitle'))}">${escapeHtml(ipaStr)}</span>` : '';
+  document.getElementById('fbAnswer').innerHTML = `${escapeHtml(prefix)}${escapeHtml(w.de)}${ipaSpan}  =  ${escapeHtml(w.es)}`;
 
   const explainEl = document.getElementById('fbExplain');
   if (isCorrect === false) {
@@ -1403,10 +1412,11 @@ function renderDBTable() {
         else if (s.wrong > 0 && s.box <= 2) statusHtml = `<span class="highlight">${escapeHtml(t('statusWeak'))}</span>`;
         else statusHtml = escapeHtml(t('statusProgress'));
       }
+      const ipaDb = typeof getGermanIPA === 'function' ? getGermanIPA(w.de) : '';
       return `<tr>
         <td><span class="badge badge-${lvlDomKey(w.level)}">${w.level}</span></td>
         <td class="muted">${escapeHtml(localizeWordType(w.type))}</td>
-        <td><strong>${escapeHtml(w.de)}</strong></td>
+        <td><strong>${escapeHtml(w.de)}</strong>${ipaDb ? `<span class="db-ipa">${escapeHtml(ipaDb)}</span>` : ''}</td>
         <td>${escapeHtml(w.es)}</td>
         <td><span class="ok-text">${s.ok}✓</span> / <span class="${s.wrong > 0 ? 'highlight' : 'muted'}">${s.wrong}✗</span></td>
         <td>${s.box}/5</td>
