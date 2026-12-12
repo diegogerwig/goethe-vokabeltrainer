@@ -341,15 +341,14 @@ function updateCloudButtons() {
   }
 
   cfgBtn.style.display = 'none';
+  syncNowBtn.style.display = 'none';
   if (sbUser) {
     loginBtn.style.display = 'none';
-    syncNowBtn.style.display = 'inline-block';
     logoutBtn.style.display = 'inline-block';
   } else {
     loginBtn.style.display = 'inline-block';
-    syncNowBtn.style.display = 'none';
     logoutBtn.style.display = 'none';
-    setSyncUI('idle', 'Supabase listo · Pulsa <strong>Iniciar sesión</strong> una vez para mantener todo sincronizado en todos tus equipos.');
+    setSyncUI('idle', 'Supabase listo · Pulsa <strong>Iniciar sesión</strong> una vez para activar la sincronización automática.');
   }
 }
 
@@ -526,7 +525,7 @@ async function fullCloudSync() {
     renderSessionsHistory();
     renderDBTable();
 
-    setSyncUI('connected', `Sincronizado en la nube (<strong>${escapeHtml(sbUser.email)}</strong>) · ${new Date().toLocaleTimeString()}`);
+    setSyncUI('connected', `Sincronización automática activa (<strong>${escapeHtml(sbUser.email)}</strong>) · ${new Date().toLocaleTimeString()}`);
   } catch (err) {
     setSyncUI('error', `Sin sincronizar (${escapeHtml(err.message || 'error de red')}) · Guardado en local.`);
   } finally {
@@ -556,7 +555,7 @@ async function pushIncrementalCloud() {
       sessionDirty = false;
     }
 
-    setSyncUI('connected', `Sincronizado en la nube (<strong>${escapeHtml(sbUser.email)}</strong>) · Guardado ${new Date().toLocaleTimeString()}`);
+    setSyncUI('connected', `Sincronización automática activa (<strong>${escapeHtml(sbUser.email)}</strong>) · Guardado ${new Date().toLocaleTimeString()}`);
   } catch (err) {
     setSyncUI('error', `Pendiente de sincronizar (guardado en local) · Reintentando...`);
   }
@@ -1260,8 +1259,8 @@ function renderEvolutionChart(dailyMap) {
   ticks.forEach(t => {
     const y = padT + plotH - (t / maxVal) * plotH;
     const lbl = state.chartMetric === 'acc' ? `${t}%` : `${t}`;
-    gridSvg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#ecf0f1" stroke-width="1"/>`;
-    gridSvg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" font-size="9.5" fill="#7f8c8d">${lbl}</text>`;
+    gridSvg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#374152" stroke-width="1"/>`;
+    gridSvg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" font-size="9.5" fill="#a4b2c4">${lbl}</text>`;
   });
 
   let barsSvg = '';
@@ -1277,20 +1276,20 @@ function renderEvolutionChart(dailyMap) {
       const h = Math.max(3, (v / maxVal) * plotH);
       const y = padT + plotH - h;
       const fill = state.chartMetric === 'acc'
-        ? (v >= 75 ? '#27ae60' : v >= 50 ? '#f1c40f' : '#e74c3c')
-        : '#2980b9';
-      barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}" opacity="0.85"><title>${tip}</title></rect>`;
-      barsSvg += `<text x="${cx.toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="600" fill="#2c3e50">${v}${state.chartMetric === 'acc' ? '%' : ''}</text>`;
+        ? (v >= 75 ? '#63c995' : v >= 50 ? '#e5c46a' : '#eb8686')
+        : '#64a8e0';
+      barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}" opacity="0.9"><title>${tip}</title></rect>`;
+      barsSvg += `<text x="${cx.toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="600" fill="#e5ebf2">${v}${state.chartMetric === 'acc' ? '%' : ''}</text>`;
       if (state.chartMetric === 'acc') linePts.push(`${cx.toFixed(1)},${y.toFixed(1)}`);
     } else {
-      barsSvg += `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" fill="#e5e8e8"><title>${tip}</title></rect>`;
+      barsSvg += `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" fill="#3a4454"><title>${tip}</title></rect>`;
     }
 
-    barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="${idx === days.length - 1 ? '#1a5276' : '#666'}" font-weight="${idx === days.length - 1 ? '700' : '400'}">${day.label}</text>`;
+    barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="${idx === days.length - 1 ? '#8cc4f0' : '#a4b2c4'}" font-weight="${idx === days.length - 1 ? '700' : '400'}">${day.label}</text>`;
   });
 
   const trendSvg = linePts.length >= 2
-    ? `<polyline fill="none" stroke="#1a5276" stroke-width="1.8" stroke-dasharray="3,2" points="${linePts.join(' ')}"/>`
+    ? `<polyline fill="none" stroke="#8cc4f0" stroke-width="1.8" stroke-dasharray="3,2" points="${linePts.join(' ')}"/>`
     : '';
 
   wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${barsSvg}${trendSvg}</svg>`;
@@ -1334,7 +1333,9 @@ setInterval(() => {
     `Hoy: ${fmtDuration(today.seconds)} · Sesión: ${fmtDuration(currentSession.seconds)}`;
 
   tickCounter++;
-  if (tickCounter % 15 === 0) {
+  if (tickCounter % 60 === 0 && sbClient && sbUser) {
+    fullCloudSync();
+  } else if (tickCounter % 15 === 0) {
     persistLocal();
     renderTemporalStats();
     renderSessionsHistory();
