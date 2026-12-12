@@ -69,7 +69,8 @@ function escapeHtml(str) {
 }
 
 const MAX_SECONDS_PER_WORD = 15;
-const MAX_ERROR_REVIEW_SECONDS = 10;
+const MAX_CORRECT_FEEDBACK_SECONDS = 8;
+const MAX_ERROR_REVIEW_SECONDS = 20;
 const MASTERED_BOX = 3; // Box 3/5 (2x richtig in Folge) = beherrscht / dominada
 const ALL_LEVELS = ['A0', 'A0+', 'A1', 'A2', 'B1'];
 const MASTER_EMAIL = 'diegogerwig@gmail.com';
@@ -165,7 +166,7 @@ let state = {
   chartMetric: 'mins',
   cardAccumulatedMs: 0,
   cardResumeTs: null,
-  reviewingError: false,
+  reviewMode: null, // null | 'correct' | 'error'
   reviewLevel: null,
   session: {
     A0: { ok: 0, total: 0 },
@@ -862,10 +863,8 @@ function recordResult(word, outcome) {
   renderSessionsHistory();
   renderDBTable();
 
-  // If the answer was wrong, allow up to +10s of effective time to analyze the error feedback
-  if (outcome !== 'correct') {
-    startErrorReviewTimer(word.level);
-  }
+  // Allow extra effective time to read the example sentence (+8s on correct, +20s on wrong)
+  startFeedbackReviewTimer(word.level, outcome === 'correct' ? 'correct' : 'error');
 }
 
 function enqueueRetry(id, delay) {
@@ -1175,9 +1174,10 @@ function loadNextCard() {
 
   const hintBtn = document.getElementById('hintBtn');
   const hintBox = document.getElementById('hintBox');
-  if (word.ex) {
+  const exampleText = getWordExample(word);
+  if (exampleText) {
     hintBtn.style.display = 'inline-block';
-    hintBox.textContent = word.ex;
+    hintBox.textContent = exampleText;
   } else {
     hintBtn.style.display = 'none';
     hintBox.textContent = '';
@@ -1342,6 +1342,41 @@ function buildErrorExplanation(w, extra = {}) {
   return parts.join('<br/>');
 }
 
+function getWordExample(w) {
+  if (!w) return '';
+  if (w.ex && w.ex.trim()) return w.ex.trim();
+
+  const base = String(w.de || '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/,\s*[¨\-a-zA-Z]+$/g, '')
+    .split(' / ')[0]
+    .trim();
+  if (!base) return '';
+
+  if (w.type === 'Nomen') {
+    if (/^die\s+/i.test(base) && /\(Pl\.?\)/i.test(w.de)) {
+      return `Hier sind ${base}.`;
+    }
+    if (/^(der|die|das)\s+/i.test(base)) {
+      return `Das ist ${base}.`;
+    }
+    return `Wir sprechen heute über ${base}.`;
+  }
+  if (w.type === 'Verb') {
+    if (/^sich\s+/i.test(base)) {
+      return `Man kann ${base}.`;
+    }
+    return `Ich möchte heute ${base}.`;
+  }
+  if (w.type === 'Adjektiv') {
+    return `Das ist heute sehr ${base}.`;
+  }
+  if (base.endsWith('?')) {
+    return `Frage: ${base}`;
+  }
+  return `Im Alltag benutzt man oft: „${base}“.`;
+}
+
 function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   const w = state.currentWord;
   const fb = document.getElementById('feedbackBox');
@@ -1362,8 +1397,16 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   }
 
   const exEl = document.getElementById('fbExample');
-  exEl.textContent = w.ex ? t('fbExample', { ex: w.ex }) : '';
-  exEl.style.display = w.ex ? 'block' : 'none';
+  const exText = getWordExample(w);
+  if (exText) {
+    exEl.innerHTML = `${escapeHtml(t('fbExample', { ex: exText }))} <button type="button" class="btn-mini" id="speakExBtn" style="margin-left:6px;padding:1px 6px;" title="${escapeHtml(t('btnSpeakExampleTitle'))}">🔊</button>`;
+    exEl.style.display = 'block';
+    const exBtn = document.getElementById('speakExBtn');
+    if (exBtn) exBtn.addEventListener('click', () => speakGerman(exText));
+  } else {
+    exEl.textContent = '';
+    exEl.style.display = 'none';
+  }
   document.getElementById('nextBtn').style.display = showNext ? 'inline-block' : 'none';
   document.getElementById('speakBtn').style.display = 'inline-block';
 
@@ -1631,17 +1674,23 @@ function renderEvolutionChart(dailyMap) {
   wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${barsSvg}${trendSvg}</svg>`;
 }
 
-// ===== Effective Per-Word Study Timer (max 15s/word + up to 10s error analysis on mistakes) =====
+// ===== Effective Per-Word Study Timer (15s/word + 8s example / 20s error analysis) =====
+function getReviewCapSeconds() {
+  if (state.reviewMode === 'error') return MAX_ERROR_REVIEW_SECONDS;
+  if (state.reviewMode === 'correct') return MAX_CORRECT_FEEDBACK_SECONDS;
+  return MAX_SECONDS_PER_WORD;
+}
+
 function resetCardTimer() {
-  state.reviewingError = false;
+  state.reviewMode = null;
   state.reviewLevel = null;
   state.cardAccumulatedMs = 0;
   state.cardResumeTs = document.hidden ? null : Date.now();
   updateTimerPill();
 }
 
-function startErrorReviewTimer(lvl) {
-  state.reviewingError = true;
+function startFeedbackReviewTimer(lvl, mode) {
+  state.reviewMode = mode; // 'correct' | 'error'
   state.reviewLevel = lvl;
   state.cardAccumulatedMs = 0;
   state.cardResumeTs = document.hidden ? null : Date.now();
@@ -1657,14 +1706,14 @@ function pauseCardTimer() {
 }
 
 function resumeCardTimer() {
-  if ((!state.answered || state.reviewingError) && !document.hidden && state.cardResumeTs === null) {
+  if ((!state.answered || state.reviewMode) && !document.hidden && state.cardResumeTs === null) {
     state.cardResumeTs = Date.now();
   }
   updateTimerPill();
 }
 
 function getCurrentCardElapsedMs() {
-  const capMs = (state.reviewingError ? MAX_ERROR_REVIEW_SECONDS : MAX_SECONDS_PER_WORD) * 1000;
+  const capMs = getReviewCapSeconds() * 1000;
   let ms = state.cardAccumulatedMs;
   if (state.cardResumeTs !== null) {
     ms += Math.max(0, Date.now() - state.cardResumeTs);
@@ -1676,18 +1725,19 @@ function consumeEffectiveCardSeconds() {
   const ms = getCurrentCardElapsedMs();
   state.cardAccumulatedMs = 0;
   state.cardResumeTs = null;
-  state.reviewingError = false;
+  state.reviewMode = null;
   state.reviewLevel = null;
   updateTimerPill();
   return Math.min(MAX_SECONDS_PER_WORD, Math.max(1, Math.round(ms / 1000)));
 }
 
 function creditErrorReviewTimeIfAny() {
-  if (!state.reviewingError) return;
+  if (!state.reviewMode) return;
+  const maxSec = getReviewCapSeconds();
   const ms = getCurrentCardElapsedMs();
-  const extraSec = Math.min(MAX_ERROR_REVIEW_SECONDS, Math.floor(ms / 1000));
+  const extraSec = Math.min(maxSec, Math.floor(ms / 1000));
   const lvl = state.reviewLevel || 'A1';
-  state.reviewingError = false;
+  state.reviewMode = null;
   state.reviewLevel = null;
   state.cardAccumulatedMs = 0;
   state.cardResumeTs = null;
@@ -1714,13 +1764,15 @@ function updateTimerPill() {
     pill.classList.add('paused');
     return;
   }
-  if (state.reviewingError) {
-    const sec = Math.min(MAX_ERROR_REVIEW_SECONDS, Math.floor(getCurrentCardElapsedMs() / 1000));
-    if (sec >= MAX_ERROR_REVIEW_SECONDS) {
-      pill.textContent = t('timerCap', { max: MAX_ERROR_REVIEW_SECONDS });
+  if (state.reviewMode) {
+    const maxSec = getReviewCapSeconds();
+    const sec = Math.min(maxSec, Math.floor(getCurrentCardElapsedMs() / 1000));
+    if (sec >= maxSec) {
+      pill.textContent = t('timerCap', { max: maxSec });
       pill.classList.add('paused');
     } else {
-      pill.textContent = t('timerErrorReview', { sec, max: MAX_ERROR_REVIEW_SECONDS });
+      const key = state.reviewMode === 'error' ? 'timerErrorReview' : 'timerExampleReview';
+      pill.textContent = t(key, { sec, max: maxSec });
       pill.classList.remove('paused');
     }
     return;
