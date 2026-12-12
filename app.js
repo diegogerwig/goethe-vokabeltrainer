@@ -1381,7 +1381,15 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
   const exText = getWordExample(w);
   if (exText) {
     const labelPrefix = uiLang === 'es' ? 'Ejemplo:' : 'Beispiel:';
-    exEl.innerHTML = `<span class="fb-example-text"><strong>💬 ${labelPrefix}</strong> ${escapeHtml(exText)}</span><button type="button" class="btn-mini" id="speakExBtn" style="flex-shrink:0;" title="${escapeHtml(t('btnSpeakExampleTitle'))}">🔊</button>`;
+    const gramLabel = uiLang === 'es' ? 'Gramática:' : 'Grammatik:';
+    const meta = (typeof EXAMPLES_META !== 'undefined' && EXAMPLES_META[w.id]) ? EXAMPLES_META[w.id] : null;
+    const esHtml = (meta && meta.es)
+      ? `<div class="fb-example-es">↳ ${escapeHtml(meta.es)}</div>`
+      : '';
+    const gramHtml = (meta && meta.g)
+      ? `<div class="fb-example-gram"><strong>📘 ${gramLabel}</strong> ${escapeHtml(meta.g)}</div>`
+      : '';
+    exEl.innerHTML = `<div class="fb-example-row"><span class="fb-example-text"><strong>💬 ${labelPrefix}</strong> ${escapeHtml(exText)}</span><button type="button" class="btn-mini" id="speakExBtn" style="flex-shrink:0;" title="${escapeHtml(t('btnSpeakExampleTitle'))}">🔊</button></div>${esHtml}${gramHtml}`;
     exEl.style.display = 'flex';
     const exBtn = document.getElementById('speakExBtn');
     if (exBtn) exBtn.addEventListener('click', () => speakGerman(exText));

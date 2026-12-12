@@ -556,16 +556,21 @@
     color: var(--primary);
   }
   .fb-example {
-    font-size: 1.04em;
+    font-size: 1.02em;
     color: #f2f7fc;
-    background: rgba(18, 24, 34, 0.42);
+    background: rgba(18, 24, 34, 0.45);
     border: 1px solid rgba(140, 196, 240, 0.35);
     border-left: 3.5px solid var(--primary);
     border-radius: 6px;
-    padding: 8px 11px;
+    padding: 9px 12px;
     margin-top: 9px;
     font-style: normal;
-    line-height: 1.4;
+    line-height: 1.42;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .fb-example-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -574,6 +579,23 @@
   .fb-example-text strong {
     color: var(--primary);
     font-weight: 700;
+  }
+  .fb-example-es {
+    font-size: 0.92em;
+    color: #cbd7e6;
+    padding-left: 2px;
+  }
+  .fb-example-gram {
+    font-size: 0.86em;
+    color: #9ed0f5;
+    background: rgba(61, 112, 158, 0.18);
+    border-radius: 4px;
+    padding: 4px 8px;
+    margin-top: 2px;
+    line-height: 1.38;
+  }
+  .fb-example-gram strong {
+    color: var(--primary);
   }
 
   .db-toolbar {
