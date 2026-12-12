@@ -944,12 +944,19 @@ function pickNextWord() {
     let chosenLevels = [curLvl];
     const roll = Math.random();
     if (hasLower && hasNext) {
-      if (roll < 0.15) chosenLevels = lower;
-      else if (roll < 0.28) chosenLevels = [nextLvl];
+      if (roll < 0.15) {
+        const availLower = lower.filter(l => candidates.some(w => w.level === l));
+        chosenLevels = [availLower[Math.floor(Math.random() * availLower.length)]];
+      } else if (roll < 0.28) {
+        chosenLevels = [nextLvl];
+      }
     } else if (hasNext) {
       if (roll < 0.15) chosenLevels = [nextLvl];
     } else if (hasLower) {
-      if (roll < 0.20) chosenLevels = lower;
+      if (roll < 0.20) {
+        const availLower = lower.filter(l => candidates.some(w => w.level === l));
+        chosenLevels = [availLower[Math.floor(Math.random() * availLower.length)]];
+      }
     }
 
     const lvlCands = candidates.filter(w => chosenLevels.includes(w.level));
