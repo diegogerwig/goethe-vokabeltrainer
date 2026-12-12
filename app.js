@@ -69,6 +69,7 @@ function escapeHtml(str) {
 }
 
 const MAX_SECONDS_PER_WORD = 15;
+const MAX_ERROR_REVIEW_SECONDS = 10;
 const MASTERED_BOX = 3; // Box 3/5 (2x richtig in Folge) = beherrscht / dominada
 const ALL_LEVELS = ['A0', 'A0+', 'A1', 'A2', 'B1'];
 const MASTER_EMAIL = 'diegogerwig@gmail.com';
@@ -164,6 +165,8 @@ let state = {
   chartMetric: 'mins',
   cardAccumulatedMs: 0,
   cardResumeTs: null,
+  reviewingError: false,
+  reviewLevel: null,
   session: {
     A0: { ok: 0, total: 0 },
     'A0+': { ok: 0, total: 0 },
@@ -770,6 +773,7 @@ function scheduleIncrementalSync() {
 
 // Reliable flush when closing or hiding the tab (uses fetch keepalive so it completes even on tab close)
 function flushSessionKeepalive() {
+  creditErrorReviewTimeIfAny();
   persistLocal();
   if (!sbUser || !sbAccessToken) return;
   if (currentSession.seconds === 0 && currentSession.total === 0) return;
@@ -857,6 +861,11 @@ function recordResult(word, outcome) {
   renderTemporalStats();
   renderSessionsHistory();
   renderDBTable();
+
+  // If the answer was wrong, allow up to +10s of effective time to analyze the error feedback
+  if (outcome !== 'correct') {
+    startErrorReviewTimer(word.level);
+  }
 }
 
 function enqueueRetry(id, delay) {
@@ -1121,6 +1130,7 @@ function updateScoreboard() {
 }
 
 function loadNextCard() {
+  creditErrorReviewTimeIfAny();
   const { word, isRetry } = pickNextWord();
   state.currentWord = word;
   state.answered = false;
@@ -1611,8 +1621,18 @@ function renderEvolutionChart(dailyMap) {
   wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${barsSvg}${trendSvg}</svg>`;
 }
 
-// ===== Effective Per-Word Study Timer (max 15s per answered word) =====
+// ===== Effective Per-Word Study Timer (max 15s/word + up to 10s error analysis on mistakes) =====
 function resetCardTimer() {
+  state.reviewingError = false;
+  state.reviewLevel = null;
+  state.cardAccumulatedMs = 0;
+  state.cardResumeTs = document.hidden ? null : Date.now();
+  updateTimerPill();
+}
+
+function startErrorReviewTimer(lvl) {
+  state.reviewingError = true;
+  state.reviewLevel = lvl;
   state.cardAccumulatedMs = 0;
   state.cardResumeTs = document.hidden ? null : Date.now();
   updateTimerPill();
@@ -1627,26 +1647,52 @@ function pauseCardTimer() {
 }
 
 function resumeCardTimer() {
-  if (!state.answered && !document.hidden && state.cardResumeTs === null) {
+  if ((!state.answered || state.reviewingError) && !document.hidden && state.cardResumeTs === null) {
     state.cardResumeTs = Date.now();
   }
   updateTimerPill();
 }
 
 function getCurrentCardElapsedMs() {
+  const capMs = (state.reviewingError ? MAX_ERROR_REVIEW_SECONDS : MAX_SECONDS_PER_WORD) * 1000;
   let ms = state.cardAccumulatedMs;
   if (state.cardResumeTs !== null) {
     ms += Math.max(0, Date.now() - state.cardResumeTs);
   }
-  return Math.min(MAX_SECONDS_PER_WORD * 1000, ms);
+  return Math.min(capMs, ms);
 }
 
 function consumeEffectiveCardSeconds() {
   const ms = getCurrentCardElapsedMs();
   state.cardAccumulatedMs = 0;
   state.cardResumeTs = null;
+  state.reviewingError = false;
+  state.reviewLevel = null;
   updateTimerPill();
   return Math.min(MAX_SECONDS_PER_WORD, Math.max(1, Math.round(ms / 1000)));
+}
+
+function creditErrorReviewTimeIfAny() {
+  if (!state.reviewingError) return;
+  const ms = getCurrentCardElapsedMs();
+  const extraSec = Math.min(MAX_ERROR_REVIEW_SECONDS, Math.floor(ms / 1000));
+  const lvl = state.reviewLevel || 'A1';
+  state.reviewingError = false;
+  state.reviewLevel = null;
+  state.cardAccumulatedMs = 0;
+  state.cardResumeTs = null;
+  if (extraSec > 0) {
+    currentSession.seconds += extraSec;
+    const lvlKey = lvlFieldKey(lvl);
+    currentSession[`${lvlKey}_sec`] = (currentSession[`${lvlKey}_sec`] || 0) + extraSec;
+    currentSession.ended_at = new Date().toISOString();
+    currentSession.updated_at = currentSession.ended_at;
+    sessionDirty = true;
+    persistLocal();
+    scheduleIncrementalSync();
+    renderTemporalStats();
+    renderSessionsHistory();
+  }
 }
 
 function updateTimerPill() {
@@ -1656,6 +1702,17 @@ function updateTimerPill() {
   if (document.hidden) {
     pill.textContent = t('timerPause');
     pill.classList.add('paused');
+    return;
+  }
+  if (state.reviewingError) {
+    const sec = Math.min(MAX_ERROR_REVIEW_SECONDS, Math.floor(getCurrentCardElapsedMs() / 1000));
+    if (sec >= MAX_ERROR_REVIEW_SECONDS) {
+      pill.textContent = t('timerCap', { max: MAX_ERROR_REVIEW_SECONDS });
+      pill.classList.add('paused');
+    } else {
+      pill.textContent = t('timerErrorReview', { sec, max: MAX_ERROR_REVIEW_SECONDS });
+      pill.classList.remove('paused');
+    }
     return;
   }
   if (state.answered) {

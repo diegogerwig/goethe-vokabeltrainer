@@ -153,7 +153,8 @@ const I18N = {
     timerWaitNext: '❚❚ Warte auf weiter',
     timerCap: '❚❚ MAX: {max} sek',
     timerWord: '● WORT: {sec} / {max} sek',
-    timerPillTitle: 'Effektive Lernzeit: zählt nur beim Beantworten, maximal 15 s pro Wort',
+    timerErrorReview: '● FEHLER: {sec} / {max} sek',
+    timerPillTitle: 'Effektive Lernzeit: max. 15 s pro Wort (+ bis zu 10 s zur Fehleranalyse bei falscher Antwort)',
 
     // Chart
     chartTitle: 'Täglicher Verlauf (letzte 14 Tage)',
@@ -382,7 +383,8 @@ const I18N = {
     timerWaitNext: '❚❚ Esperando siguiente',
     timerCap: '❚❚ MÁX: {max} seg',
     timerWord: '● PALABRA: {sec} / {max} seg',
-    timerPillTitle: 'Tiempo efectivo: solo suma al responder, con un máximo de 15 s por palabra',
+    timerErrorReview: '● ERROR: {sec} / {max} seg',
+    timerPillTitle: 'Tiempo efectivo: máx. 15 s por palabra (+ hasta 10 s para analizar el error si fallas)',
 
     // Chart
     chartTitle: 'Evolución diaria (últimos 14 días)',
