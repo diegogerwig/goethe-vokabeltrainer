@@ -865,9 +865,19 @@ function enqueueRetry(id, delay) {
   }
 }
 
+function getProgressiveBuckets(wordDb = db) {
+  const unlocked = getUnlockedProgressiveLevels(wordDb);
+  const curLvl = unlocked[unlocked.length - 1];
+  const curAllIdx = ALL_LEVELS.indexOf(curLvl);
+  const lower = curAllIdx > 0 ? ALL_LEVELS.slice(0, curAllIdx) : [];
+  const nextLvl = (curAllIdx >= 0 && curAllIdx < ALL_LEVELS.length - 1) ? ALL_LEVELS[curAllIdx + 1] : null;
+  const activeSet = [...lower, curLvl, ...(nextLvl ? [nextLvl] : [])];
+  return { unlocked, curLvl, lower, nextLvl, activeSet };
+}
+
 function getPool() {
   let pool = WORDS;
-  let unlocked = null;
+  let buckets = null;
   if (state.level === 'HARD') {
     const hard = WORDS.filter(w => {
       const s = db[w.id];
@@ -875,8 +885,8 @@ function getPool() {
     });
     pool = hard.length > 0 ? hard : WORDS;
   } else if (state.level === 'ALL') {
-    unlocked = getUnlockedProgressiveLevels();
-    pool = pool.filter(w => unlocked.includes(w.level));
+    buckets = getProgressiveBuckets();
+    pool = pool.filter(w => buckets.activeSet.includes(w.level));
   } else {
     pool = pool.filter(w => w.level === state.level);
   }
@@ -887,10 +897,10 @@ function getPool() {
   }
 
   const pill = document.getElementById('poolCountPill');
-  if (unlocked) {
-    const uStr = unlocked.join(' · ');
+  if (buckets) {
+    const uStr = buckets.nextLvl ? `${buckets.curLvl} (+${buckets.nextLvl})` : buckets.curLvl;
     pill.textContent = t('poolCountProg', { unlocked: uStr, n: pool.length });
-    pill.title = t('poolCountProgTitle', { unlocked: uStr, n: pool.length });
+    pill.title = t('poolCountProgTitle', { unlocked: buckets.activeSet.join(' · '), n: pool.length });
   } else {
     pill.textContent = t('poolCount', { n: pool.length });
     pill.title = t('poolCountTitle');
@@ -916,20 +926,25 @@ function pickNextWord() {
   let candidates = pool.filter(w => !state.recentIds.includes(w.id));
   if (candidates.length === 0) candidates = pool;
 
-  // Ordered progressive mode (ALL): follow the user's track sequentially,
-  // introducing new words in curated order while reviewing seen/weak words via Leitner
+  // Ordered progressive mode (ALL):
+  // Majority (~72%) from current level, ~15% lower-level review/reinforcement, ~13% next-level preview
   if (state.level === 'ALL') {
-    const unlocked = getUnlockedProgressiveLevels();
-    // Pick target level: 75% lowest unlocked level that still has unmastered words, 25% highest unlocked level
-    let targetLvl = unlocked[unlocked.length - 1];
-    const frontier = unlocked.find(lvl => candidates.some(w => w.level === lvl && (!db[w.id] || db[w.id].box < MASTERED_BOX)));
-    if (frontier && unlocked.length > 1) {
-      targetLvl = (Math.random() < 0.72) ? frontier : unlocked[unlocked.length - 1];
-    } else if (frontier) {
-      targetLvl = frontier;
+    const { curLvl, lower, nextLvl } = getProgressiveBuckets();
+    const hasLower = lower.length > 0 && candidates.some(w => lower.includes(w.level));
+    const hasNext = !!nextLvl && candidates.some(w => w.level === nextLvl);
+
+    let chosenLevels = [curLvl];
+    const roll = Math.random();
+    if (hasLower && hasNext) {
+      if (roll < 0.15) chosenLevels = lower;
+      else if (roll < 0.28) chosenLevels = [nextLvl];
+    } else if (hasNext) {
+      if (roll < 0.15) chosenLevels = [nextLvl];
+    } else if (hasLower) {
+      if (roll < 0.20) chosenLevels = lower;
     }
 
-    const lvlCands = candidates.filter(w => w.level === targetLvl);
+    const lvlCands = candidates.filter(w => chosenLevels.includes(w.level));
     if (lvlCands.length > 0) candidates = lvlCands;
 
     // Limit unseen candidates to the next 6 ordered words so the learner progresses in sequence
