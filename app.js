@@ -72,6 +72,58 @@ const MAX_SECONDS_PER_WORD = 15;
 const MASTERED_BOX = 3; // Box 3/5 (2x richtig in Folge) = beherrscht / dominada
 const ALL_LEVELS = ['A0', 'A0+', 'A1', 'A2', 'B1'];
 const MASTER_EMAIL = 'diegogerwig@gmail.com';
+const USER_PROFILES_META = {
+  'diegogerwig@gmail.com': { name: 'Diego', track: ['A1', 'A2', 'B1'] },
+  'lgerwigbordera@gmail.com': { name: 'Laura', track: ['A0', 'A0+', 'A1', 'A2', 'B1'] }
+};
+
+function getCurrentUserMeta() {
+  const email = (sbUser && sbUser.email) ? sbUser.email.toLowerCase() : '';
+  return USER_PROFILES_META[email] || { name: email ? email.split('@')[0] : 'Diego', track: ['A1', 'A2', 'B1'] };
+}
+
+function getProgressiveTrack() {
+  return getCurrentUserMeta().track;
+}
+
+function isLevelReadyForNext(lvl, wordDb = db) {
+  const lvlWords = WORDS.filter(w => w.level === lvl);
+  if (lvlWords.length === 0) return true;
+  let seen = 0, mastered = 0, ok = 0, tot = 0;
+  for (const w of lvlWords) {
+    const s = wordDb[w.id];
+    if (!s || !s.seen) continue;
+    seen++;
+    if (s.box >= MASTERED_BOX) mastered++;
+    ok += s.ok || 0;
+    tot += (s.ok || 0) + (s.wrong || 0);
+  }
+  const masterThreshold = Math.min(25, Math.ceil(lvlWords.length * 0.30));
+  const seenThreshold = Math.min(40, Math.ceil(lvlWords.length * 0.45));
+  const acc = tot > 0 ? (ok / tot) : 0;
+  return mastered >= masterThreshold || (seen >= seenThreshold && acc >= 0.70);
+}
+
+function getUnlockedProgressiveLevels(wordDb = db) {
+  const track = getProgressiveTrack();
+  const unlocked = [track[0]];
+  for (let i = 0; i < track.length - 1; i++) {
+    if (isLevelReadyForNext(track[i], wordDb)) {
+      unlocked.push(track[i + 1]);
+    } else {
+      break;
+    }
+  }
+  return unlocked;
+}
+
+function updateProgressiveButtonLabel() {
+  const btn = document.querySelector('#levelButtons button[data-level="ALL"]');
+  if (!btn) return;
+  const start = getProgressiveTrack()[0];
+  btn.textContent = t('lvlAllTrack', { start });
+  btn.title = t('lvlAllTitle', { start });
+}
 
 function lvlDomKey(lvl) {
   return lvl === 'A0+' ? 'A0p' : lvl;
@@ -488,7 +540,7 @@ async function fullCloudSync() {
 
     // 0. Register own profile in user_profiles (best-effort, ignores if upgrade SQL not run yet)
     try {
-      const ownName = (sbUser.email || 'user').split('@')[0];
+      const ownName = getCurrentUserMeta().name;
       await sbClient.from('user_profiles').upsert({
         user_id: sbUser.id,
         email: sbUser.email || '',
@@ -585,10 +637,18 @@ async function fullCloudSync() {
     sessionDirty = false;
 
     persistLocal();
+    updateProgressiveButtonLabel();
     updateScoreboard();
     renderTemporalStats();
     renderSessionsHistory();
     renderDBTable();
+    // If current word is outside this user's progressive track (e.g. just logged in as Laura or Diego), reload card
+    if (state.level === 'ALL' && state.currentWord) {
+      const unlocked = getUnlockedProgressiveLevels();
+      if (!unlocked.includes(state.currentWord.level)) {
+        loadNextCard();
+      }
+    }
 
     setSyncUI('connected', 'syncActive', { email: escapeHtml(sbUser.email), time: new Date().toLocaleTimeString() });
     if (viewingUser) {
@@ -734,13 +794,17 @@ function enqueueRetry(id, delay) {
 
 function getPool() {
   let pool = WORDS;
+  let unlocked = null;
   if (state.level === 'HARD') {
     const hard = WORDS.filter(w => {
       const s = db[w.id];
       return s && (s.wrong > 0 && (s.box <= 2 || s.wrong >= s.ok));
     });
     pool = hard.length > 0 ? hard : WORDS;
-  } else if (state.level !== 'ALL') {
+  } else if (state.level === 'ALL') {
+    unlocked = getUnlockedProgressiveLevels();
+    pool = pool.filter(w => unlocked.includes(w.level));
+  } else {
     pool = pool.filter(w => w.level === state.level);
   }
 
@@ -749,7 +813,15 @@ function getPool() {
     if (typed.length > 0) pool = typed;
   }
 
-  document.getElementById('poolCountPill').textContent = t('poolCount', { n: pool.length });
+  const pill = document.getElementById('poolCountPill');
+  if (unlocked) {
+    const uStr = unlocked.join(' · ');
+    pill.textContent = t('poolCountProg', { unlocked: uStr, n: pool.length });
+    pill.title = t('poolCountProgTitle', { unlocked: uStr, n: pool.length });
+  } else {
+    pill.textContent = t('poolCount', { n: pool.length });
+    pill.title = t('poolCountTitle');
+  }
   return pool;
 }
 
@@ -771,6 +843,30 @@ function pickNextWord() {
   let candidates = pool.filter(w => !state.recentIds.includes(w.id));
   if (candidates.length === 0) candidates = pool;
 
+  // Ordered progressive mode (ALL): follow the user's track sequentially,
+  // introducing new words in curated order while reviewing seen/weak words via Leitner
+  if (state.level === 'ALL') {
+    const unlocked = getUnlockedProgressiveLevels();
+    // Pick target level: 75% lowest unlocked level that still has unmastered words, 25% highest unlocked level
+    let targetLvl = unlocked[unlocked.length - 1];
+    const frontier = unlocked.find(lvl => candidates.some(w => w.level === lvl && (!db[w.id] || db[w.id].box < MASTERED_BOX)));
+    if (frontier && unlocked.length > 1) {
+      targetLvl = (Math.random() < 0.72) ? frontier : unlocked[unlocked.length - 1];
+    } else if (frontier) {
+      targetLvl = frontier;
+    }
+
+    const lvlCands = candidates.filter(w => w.level === targetLvl);
+    if (lvlCands.length > 0) candidates = lvlCands;
+
+    // Limit unseen candidates to the next 6 ordered words so the learner progresses in sequence
+    const seenCands = candidates.filter(w => db[w.id] && db[w.id].seen > 0);
+    const unseenOrdered = candidates.filter(w => !db[w.id] || db[w.id].seen === 0).slice(0, 6);
+    if (unseenOrdered.length > 0) {
+      candidates = [...seenCands, ...unseenOrdered];
+    }
+  }
+
   if (!state.smartRepeat) {
     const w = candidates[Math.floor(Math.random() * candidates.length)];
     return { word: w, isRetry: false };
@@ -781,12 +877,12 @@ function pickNextWord() {
     const s = db[w.id];
     let wt;
     if (!s || s.seen === 0) {
-      wt = 4.0;
+      wt = 5.0;
     } else {
       const failRate = s.wrong / Math.max(1, s.seen);
       const boxFactor = (6 - s.box);
       wt = (boxFactor * 1.8) + (s.wrong * 2.8) + (failRate * 6.0);
-      if (s.box >= 4 && s.streak >= 3) wt = 0.5;
+      if (s.box >= MASTERED_BOX && s.streak >= 2) wt = 0.5;
     }
     totalWeight += wt;
     return wt;
@@ -894,7 +990,11 @@ function updateScoreboard() {
     bar.style.width = pct !== null ? `${pct}%` : `${pctMaster}%`;
     bar.className = `bar-fill ${pct !== null ? (pct >= 75 ? 'good' : pct >= 50 ? 'warn' : 'low') : ''}`;
 
-    if (box) box.classList.toggle('selected-level', state.level === lvl || state.level === 'ALL');
+    if (box) {
+      const unlocked = state.level === 'ALL' ? getUnlockedProgressiveLevels(curDb) : null;
+      const isSelected = state.level === lvl || (unlocked && unlocked.includes(lvl));
+      box.classList.toggle('selected-level', isSelected);
+    }
   });
 
   const gPct = gTot > 0 ? Math.round((gOk / gTot) * 100) : 0;
@@ -1989,6 +2089,7 @@ function setUiLang(lang) {
   uiLang = lang;
   try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}
   applyStaticTranslations();
+  updateProgressiveButtonLabel();
   refreshSyncUI();
   renderMasterProfileSelector();
   updateMasterViewUI();
@@ -2023,6 +2124,7 @@ document.querySelectorAll('#langSwitch button').forEach(btn => {
 
 // ===== Init =====
 applyStaticTranslations();
+updateProgressiveButtonLabel();
 updateScoreboard();
 renderTemporalStats();
 renderSessionsHistory();

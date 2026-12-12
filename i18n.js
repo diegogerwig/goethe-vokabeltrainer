@@ -36,8 +36,11 @@ const I18N = {
 
     // Controls
     lblLevel: 'Niveau:',
-    lvlAll: 'Alle (A0–B1)',
-    lvlAllTitle: 'Wörter aus allen Niveaus (A0, A0+, A1, A2 und B1) üben',
+    lvlAll: 'Stufenweise',
+    lvlAllTrack: 'Stufenweise ({start}→)',
+    lvlAllTitle: 'Beginnt bei {start} und schaltet das nächste Niveau automatisch frei, sobald du Fortschritte machst',
+    poolCountProg: '{unlocked} · {n} Wörter',
+    poolCountProgTitle: 'Aktuell freigeschaltete Niveaus im Stufenmodus ({unlocked}) — insgesamt {n} Wörter',
     lvlA0Title: 'Start-Niveau (sehr einfach): erste Wörter für den Einstieg und zum Selbstvertrauen aufbauen',
     lvlA0pTitle: 'Basis-Niveau (leicht): Alltagswörter als Brücke zu Goethe A1',
     lvlA1Title: 'Nur Wortschatz auf Niveau Goethe A1 üben',
@@ -255,8 +258,11 @@ const I18N = {
 
     // Controls
     lblLevel: 'Nivel:',
-    lvlAll: 'Todos (A0–B1)',
-    lvlAllTitle: 'Practicar palabras de todos los niveles (A0, A0+, A1, A2 y B1)',
+    lvlAll: 'Progresivo',
+    lvlAllTrack: 'Progresivo ({start}→)',
+    lvlAllTitle: 'Empieza en {start} y desbloquea automáticamente el siguiente nivel conforme avanzas',
+    poolCountProg: '{unlocked} · {n} palabras',
+    poolCountProgTitle: 'Niveles desbloqueados actualmente en modo progresivo ({unlocked}) — {n} palabras en total',
     lvlA0Title: 'Iniciación muy básica: primeras palabras para empezar y coger confianza',
     lvlA0pTitle: 'Iniciación avanzada: vocabulario cotidiano como puente hacia Goethe A1',
     lvlA1Title: 'Practicar solo vocabulario del nivel Goethe A1',
