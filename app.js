@@ -158,62 +158,97 @@ let state = {
   }
 };
 
-// ===== Local DB & Lossless Session Store =====
-function loadLocalDB() {
+// ===== Local DB & Lossless Session Store (scoped per user_id so shared browsers never mix accounts) =====
+function getScopedKey(baseKey, uid) {
+  return uid ? `${baseKey}_${uid}` : baseKey;
+}
+
+function loadLocalDB(uid = null) {
   try {
-    const raw = localStorage.getItem(DB_KEY);
-    return raw ? JSON.parse(raw) : {};
+    const raw = localStorage.getItem(getScopedKey(DB_KEY, uid));
+    if (raw) return JSON.parse(raw);
+    // Only migrate legacy unscoped localStorage for master account on first scoped load
+    if (uid && isMasterAccount()) {
+      const legacy = localStorage.getItem(DB_KEY);
+      if (legacy) return JSON.parse(legacy);
+    }
+    return {};
   } catch (e) {
     return {};
   }
 }
 
-function loadLocalSessions() {
+function loadLocalSessions(uid = null) {
   let map = {};
   try {
-    const raw = localStorage.getItem(SESSIONS_KEY);
-    if (raw) map = JSON.parse(raw) || {};
+    const raw = localStorage.getItem(getScopedKey(SESSIONS_KEY, uid));
+    if (raw) {
+      map = JSON.parse(raw) || {};
+    } else if (uid && isMasterAccount()) {
+      const legacyScoped = localStorage.getItem(SESSIONS_KEY);
+      if (legacyScoped) map = JSON.parse(legacyScoped) || {};
+    }
   } catch (e) {
     map = {};
   }
 
-  // Migrate any legacy v1 daily stats once so old local progress is preserved
-  try {
-    const legacyRaw = localStorage.getItem(LEGACY_STATS_KEY);
-    if (legacyRaw) {
-      const legacy = JSON.parse(legacyRaw);
-      if (legacy && legacy.daily && typeof legacy.daily === 'object') {
-        for (const [dayStr, d] of Object.entries(legacy.daily)) {
-          if (!d || ((d.seconds || 0) === 0 && (d.total || 0) === 0)) continue;
-          const sid = deterministicUUID(`legacy-${dayStr}`);
-          if (!map[sid]) {
-            map[sid] = {
-              session_id: sid,
-              study_date: dayStr,
-              device_label: 'Historial anterior',
-              started_at: `${dayStr}T12:00:00.000Z`,
-              ended_at: `${dayStr}T12:00:00.000Z`,
-              seconds: d.seconds || 0,
-              a1_sec: d.A1_sec || 0,
-              a2_sec: d.A2_sec || 0,
-              b1_sec: d.B1_sec || 0,
-              ok: d.ok || 0,
-              total: d.total || 0,
-              a1_ok: d.A1_ok || 0,
-              a1_tot: d.A1_tot || 0,
-              a2_ok: d.A2_ok || 0,
-              a2_tot: d.A2_tot || 0,
-              b1_ok: d.B1_ok || 0,
-              b1_tot: d.B1_tot || 0,
-              updated_at: new Date().toISOString()
-            };
+  // Migrate any legacy v1 daily stats only for master account (or offline anonymous)
+  if (!uid || isMasterAccount()) {
+    try {
+      const legacyRaw = localStorage.getItem(LEGACY_STATS_KEY);
+      if (legacyRaw) {
+        const legacy = JSON.parse(legacyRaw);
+        if (legacy && legacy.daily && typeof legacy.daily === 'object') {
+          for (const [dayStr, d] of Object.entries(legacy.daily)) {
+            if (!d || ((d.seconds || 0) === 0 && (d.total || 0) === 0)) continue;
+            const sid = deterministicUUID(`legacy-${dayStr}`);
+            if (!map[sid]) {
+              map[sid] = {
+                session_id: sid,
+                study_date: dayStr,
+                device_label: 'Historial anterior',
+                started_at: `${dayStr}T12:00:00.000Z`,
+                ended_at: `${dayStr}T12:00:00.000Z`,
+                seconds: d.seconds || 0,
+                a1_sec: d.A1_sec || 0,
+                a2_sec: d.A2_sec || 0,
+                b1_sec: d.B1_sec || 0,
+                ok: d.ok || 0,
+                total: d.total || 0,
+                a1_ok: d.A1_ok || 0,
+                a1_tot: d.A1_tot || 0,
+                a2_ok: d.A2_ok || 0,
+                a2_tot: d.A2_tot || 0,
+                b1_ok: d.B1_ok || 0,
+                b1_tot: d.B1_tot || 0,
+                updated_at: new Date().toISOString()
+              };
+            }
           }
         }
       }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   return map;
+}
+
+function resetInMemoryProgressForUser(uid) {
+  db = uid ? loadLocalDB(uid) : {};
+  sessions = uid ? loadLocalSessions(uid) : {};
+  currentSession = createFreshSession();
+  dirtyWords.clear();
+  sessionDirty = false;
+  state.retryQueue = [];
+  state.recentIds = [];
+  state.session = {
+    A0: { ok: 0, total: 0 },
+    'A0+': { ok: 0, total: 0 },
+    A1: { ok: 0, total: 0 },
+    A2: { ok: 0, total: 0 },
+    B1: { ok: 0, total: 0 },
+    streak: 0
+  };
 }
 
 function createFreshSession() {
@@ -246,11 +281,12 @@ function createFreshSession() {
   };
 }
 
-let db = loadLocalDB();
-let sessions = loadLocalSessions();
+let db = {};
+let sessions = {};
 let currentSession = createFreshSession();
 const dirtyWords = new Set();
 let sessionDirty = false;
+let activeAccountUid = null;
 
 // Master read-only profile viewer state
 let masterProfiles = [];
@@ -273,9 +309,10 @@ function persistLocal() {
   if (currentSession.seconds > 0 || currentSession.total > 0) {
     sessions[currentSession.session_id] = { ...currentSession };
   }
+  const uid = sbUser ? sbUser.id : null;
   try {
-    localStorage.setItem(DB_KEY, JSON.stringify(db));
-    localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
+    localStorage.setItem(getScopedKey(DB_KEY, uid), JSON.stringify(db));
+    localStorage.setItem(getScopedKey(SESSIONS_KEY, uid), JSON.stringify(sessions));
   } catch (e) {}
 }
 
@@ -473,8 +510,19 @@ async function initSupabase() {
   });
 
   sbClient.auth.onAuthStateChange((_event, session) => {
+    const newUid = session && session.user ? session.user.id : null;
     sbUser = session ? session.user : null;
     sbAccessToken = session ? session.access_token : null;
+    if (newUid !== activeAccountUid) {
+      activeAccountUid = newUid;
+      resetInMemoryProgressForUser(newUid);
+      updateProgressiveButtonLabel();
+      updateScoreboard();
+      renderTemporalStats();
+      renderSessionsHistory();
+      renderDBTable();
+      loadNextCard();
+    }
     updateCloudButtons();
   });
 
@@ -483,9 +531,18 @@ async function initSupabase() {
     if (error) throw error;
     sbUser = data.session ? data.session.user : null;
     sbAccessToken = data.session ? data.session.access_token : null;
+    activeAccountUid = sbUser ? sbUser.id : null;
+    resetInMemoryProgressForUser(activeAccountUid);
+    updateProgressiveButtonLabel();
     updateCloudButtons();
     if (sbUser) {
       await fullCloudSync();
+    } else {
+      updateScoreboard();
+      renderTemporalStats();
+      renderSessionsHistory();
+      renderDBTable();
+      loadNextCard();
     }
   } catch (err) {
     setSyncUI('error', 'syncErrorNet', { msg: escapeHtml(err.message || err) });
@@ -1674,10 +1731,14 @@ document.getElementById('cloudLogoutBtn').addEventListener('click', async () => 
   await sbClient.auth.signOut();
   sbUser = null;
   sbAccessToken = null;
+  activeAccountUid = null;
   masterProfiles = [];
+  resetInMemoryProgressForUser(null);
   exitMasterView();
   renderMasterProfileSelector();
+  updateProgressiveButtonLabel();
   updateCloudButtons();
+  loadNextCard();
 });
 
 document.getElementById('cloudConfigBtn').addEventListener('click', () => {
@@ -1886,10 +1947,15 @@ document.getElementById('resetDbBtn').addEventListener('click', async () => {
   state.session = { A0: { ok: 0, total: 0 }, 'A0+': { ok: 0, total: 0 }, A1: { ok: 0, total: 0 }, A2: { ok: 0, total: 0 }, B1: { ok: 0, total: 0 }, streak: 0 };
   dirtyWords.clear();
   sessionDirty = false;
+  const uid = sbUser ? sbUser.id : null;
   try {
-    localStorage.removeItem(DB_KEY);
-    localStorage.removeItem(SESSIONS_KEY);
-    localStorage.removeItem(LEGACY_STATS_KEY);
+    localStorage.removeItem(getScopedKey(DB_KEY, uid));
+    localStorage.removeItem(getScopedKey(SESSIONS_KEY, uid));
+    if (!uid || isMasterAccount()) {
+      localStorage.removeItem(DB_KEY);
+      localStorage.removeItem(SESSIONS_KEY);
+      localStorage.removeItem(LEGACY_STATS_KEY);
+    }
   } catch (e) {}
 
   if (sbClient && sbUser) {
