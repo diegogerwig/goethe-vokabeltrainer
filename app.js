@@ -68,6 +68,8 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const MAX_SECONDS_PER_WORD = 15;
+
 // ===== State =====
 let state = {
   level: 'ALL',
@@ -82,7 +84,8 @@ let state = {
   recentIds: [],
   dbFilter: 'weak',
   chartMetric: 'acc',
-  lastActivityTs: Date.now(),
+  cardAccumulatedMs: 0,
+  cardResumeTs: null,
   session: {
     A1: { ok: 0, total: 0 },
     A2: { ok: 0, total: 0 },
@@ -617,12 +620,15 @@ function recordResult(word, outcome) {
   const lvlStats = state.session[word.level];
   lvlStats.total += 1;
 
-  currentSession.total += 1;
+  // Compute effective time spent on this word (only while tab visible, capped at 15s max)
+  const wordSeconds = consumeEffectiveCardSeconds();
+  currentSession.seconds += wordSeconds;
   const lvlKey = word.level.toLowerCase();
+  currentSession[`${lvlKey}_sec`] = (currentSession[`${lvlKey}_sec`] || 0) + wordSeconds;
+  currentSession.total += 1;
   currentSession[`${lvlKey}_tot`] = (currentSession[`${lvlKey}_tot`] || 0) + 1;
   currentSession.ended_at = new Date().toISOString();
   currentSession.updated_at = currentSession.ended_at;
-  state.lastActivityTs = Date.now();
   sessionDirty = true;
 
   if (outcome === 'correct') {
@@ -841,6 +847,7 @@ function loadNextCard() {
   const { word, isRetry } = pickNextWord();
   state.currentWord = word;
   state.answered = false;
+  resetCardTimer();
   state.recentIds.push(word.id);
   if (state.recentIds.length > 10) state.recentIds.shift();
 
@@ -1295,60 +1302,84 @@ function renderEvolutionChart(dailyMap) {
   wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${barsSvg}${trendSvg}</svg>`;
 }
 
-// Active timer tick (1s) — pauses automatically when tab is hidden or idle > 60s
-let tickCounter = 0;
-function markActivity() { state.lastActivityTs = Date.now(); }
-['click', 'keydown', 'mousemove', 'touchstart'].forEach(ev => document.addEventListener(ev, markActivity, { passive: true }));
+// ===== Effective Per-Word Study Timer (max 15s per answered word) =====
+function resetCardTimer() {
+  state.cardAccumulatedMs = 0;
+  state.cardResumeTs = document.hidden ? null : Date.now();
+  updateTimerPill();
+}
 
-setInterval(() => {
-  const isIdle = (Date.now() - state.lastActivityTs) > 60000;
-  const active = !document.hidden && !isIdle;
+function pauseCardTimer() {
+  if (state.cardResumeTs !== null) {
+    state.cardAccumulatedMs += Math.max(0, Date.now() - state.cardResumeTs);
+    state.cardResumeTs = null;
+  }
+  updateTimerPill();
+}
+
+function resumeCardTimer() {
+  if (!state.answered && !document.hidden && state.cardResumeTs === null) {
+    state.cardResumeTs = Date.now();
+  }
+  updateTimerPill();
+}
+
+function getCurrentCardElapsedMs() {
+  let ms = state.cardAccumulatedMs;
+  if (!state.answered && state.cardResumeTs !== null) {
+    ms += Math.max(0, Date.now() - state.cardResumeTs);
+  }
+  return Math.min(MAX_SECONDS_PER_WORD * 1000, ms);
+}
+
+function consumeEffectiveCardSeconds() {
+  const ms = getCurrentCardElapsedMs();
+  state.cardAccumulatedMs = 0;
+  state.cardResumeTs = null;
+  updateTimerPill();
+  return Math.min(MAX_SECONDS_PER_WORD, Math.max(1, Math.round(ms / 1000)));
+}
+
+function updateTimerPill() {
   const pill = document.getElementById('timerStatePill');
-  if (pill) {
-    pill.textContent = active ? '● Activo' : '❚❚ Pausa';
-    pill.classList.toggle('paused', !active);
+  if (!pill) return;
+  if (document.hidden) {
+    pill.textContent = '❚❚ Pausa';
+    pill.classList.add('paused');
+    return;
   }
-  if (!active) return;
-
-  const tk = todayKey();
-  if (currentSession.study_date !== tk) {
-    flushSessionKeepalive();
-    currentSession = createFreshSession();
+  if (state.answered) {
+    pill.textContent = '❚❚ Esperando siguiente';
+    pill.classList.add('paused');
+    return;
   }
+  const sec = Math.min(MAX_SECONDS_PER_WORD, Math.floor(getCurrentCardElapsedMs() / 1000));
+  if (sec >= MAX_SECONDS_PER_WORD) {
+    pill.textContent = `❚❚ Tope ${MAX_SECONDS_PER_WORD}s`;
+    pill.classList.add('paused');
+  } else {
+    pill.textContent = `● Palabra: ${sec}s / ${MAX_SECONDS_PER_WORD}s`;
+    pill.classList.remove('paused');
+  }
+}
 
-  currentSession.seconds += 1;
-  const lvl = (state.currentWord && ['A1', 'A2', 'B1'].includes(state.currentWord.level))
-    ? state.currentWord.level
-    : (['A1', 'A2', 'B1'].includes(state.level) ? state.level : 'A1');
-  const lvlKey = `${lvl.toLowerCase()}_sec`;
-  currentSession[lvlKey] = (currentSession[lvlKey] || 0) + 1;
-  currentSession.ended_at = new Date().toISOString();
-  currentSession.updated_at = currentSession.ended_at;
-  sessionDirty = true;
-
-  const agg = computeAggregatedStats();
-  const today = agg.daily[tk] || { seconds: 0 };
-  document.getElementById('statTotalTime').textContent = fmtDuration(agg.totalSeconds);
-  document.getElementById('statTodayTime').textContent =
-    `Hoy: ${fmtDuration(today.seconds)} · Sesión: ${fmtDuration(currentSession.seconds)}`;
-
-  tickCounter++;
-  if (tickCounter % 60 === 0 && sbClient && sbUser) {
+// Refresh live card indicator every 1s (never adds time until the word is answered)
+let syncTickCounter = 0;
+setInterval(() => {
+  updateTimerPill();
+  syncTickCounter++;
+  if (syncTickCounter % 60 === 0 && !document.hidden && sbClient && sbUser) {
     fullCloudSync();
-  } else if (tickCounter % 15 === 0) {
-    persistLocal();
-    renderTemporalStats();
-    renderSessionsHistory();
-    pushIncrementalCloud();
   }
 }, 1000);
 
-// Flush immediately on hide/close, and pull fresh cloud data when returning to the tab
+// Pause card timer & flush on hide/close; resume & pull fresh cloud data when returning
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    pauseCardTimer();
     flushSessionKeepalive();
   } else {
-    state.lastActivityTs = Date.now();
+    resumeCardTimer();
     if (sbClient && sbUser) fullCloudSync();
   }
 });
