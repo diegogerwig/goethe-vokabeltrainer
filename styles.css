@@ -957,3 +957,14 @@
     font-weight: 400;
     margin-top: 1px;
   }
+
+  .btn-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .btn-icon svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }

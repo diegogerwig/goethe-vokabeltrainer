@@ -473,6 +473,17 @@ function refreshSyncUI() {
   if (lastSyncUI) setSyncUI(lastSyncUI.mode, lastSyncUI.key, lastSyncUI.params);
 }
 
+function updateDbActionButtons() {
+  const isLoggedIn = !!sbUser;
+  const isMaster = isMasterAccount();
+  const exp = document.getElementById('exportDbBtn');
+  const imp = document.getElementById('importDbBtn');
+  const rst = document.getElementById('resetDbBtn');
+  if (exp) exp.style.display = (isLoggedIn && !viewingUser) ? 'inline-block' : 'none';
+  if (imp) imp.style.display = (isLoggedIn && !viewingUser) ? 'inline-block' : 'none';
+  if (rst) rst.style.display = isMaster ? 'inline-block' : 'none';
+}
+
 function updateCloudButtons() {
   const cfg = getCloudConfig();
   const hasCfg = !!(cfg.url && cfg.key);
@@ -497,6 +508,7 @@ function updateCloudButtons() {
     logoutBtn.style.display = 'none';
     cfgBtn.style.display = 'inline-block';
     setSyncUI('idle', 'syncLocalIdle', {});
+    updateDbActionButtons();
     return;
   }
 
@@ -504,12 +516,13 @@ function updateCloudButtons() {
   syncNowBtn.style.display = 'none';
   if (sbUser) {
     loginBtn.style.display = 'none';
-    logoutBtn.style.display = 'inline-block';
+    logoutBtn.style.display = 'inline-flex';
   } else {
-    loginBtn.style.display = 'inline-block';
+    loginBtn.style.display = 'inline-flex';
     logoutBtn.style.display = 'none';
     setSyncUI('idle', 'syncReadyLogin', {});
   }
+  updateDbActionButtons();
 }
 
 async function initSupabase() {
@@ -2083,7 +2096,9 @@ document.getElementById('importFileInput').addEventListener('change', e => {
 });
 
 async function executeDatabaseReset(targetUid) {
-  // targetUid: 'ALL' | specific user_id | null (offline local)
+  // Only the master account (Diego) is allowed to reset any database
+  if (!isMasterAccount()) return false;
+  // targetUid: 'ALL' | specific user_id
   const resetOwn = !targetUid || targetUid === 'ALL' || (sbUser && targetUid === sbUser.id);
   const resetOtherIds = [];
   if (targetUid === 'ALL') {
@@ -2156,7 +2171,8 @@ async function executeDatabaseReset(targetUid) {
 }
 
 document.getElementById('resetDbBtn').addEventListener('click', async () => {
-  if (isMasterAccount() && masterProfiles.length > 1) {
+  if (!isMasterAccount()) return;
+  if (masterProfiles.length > 1) {
     const sel = document.getElementById('resetTargetSelect');
     const defaultVal = viewingUser ? viewingUser.user_id : sbUser.id;
     sel.innerHTML = masterProfiles.map(p => {
@@ -2339,8 +2355,6 @@ function updateMasterViewUI() {
   const textEl = document.getElementById('masterViewText');
   const controls = document.querySelector('.controls-card');
   const trainer = document.querySelector('.trainer-card');
-  const dbActions = ['exportDbBtn', 'importDbBtn'];
-  if (!isMasterAccount()) dbActions.push('resetDbBtn');
 
   if (viewingUser) {
     pauseCardTimer();
@@ -2348,14 +2362,13 @@ function updateMasterViewUI() {
     if (textEl) textEl.innerHTML = t('masterViewingBanner', { name: escapeHtml(`${viewingUser.friendly_name || viewingUser.display_name || viewingUser.email} · ${viewingUser.current_level || ''}`) });
     if (controls) controls.style.display = 'none';
     if (trainer) trainer.style.display = 'none';
-    dbActions.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
   } else {
     if (banner) banner.classList.remove('visible');
     if (controls) controls.style.display = '';
     if (trainer) trainer.style.display = '';
-    dbActions.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = ''; });
     resumeCardTimer();
   }
+  updateDbActionButtons();
 }
 
 function exitMasterView() {
