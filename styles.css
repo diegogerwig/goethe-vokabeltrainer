@@ -597,6 +597,19 @@
   .fb-example-gram strong {
     color: var(--primary);
   }
+  .fb-example-rel {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 0.86em;
+    margin-top: 2px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: rgba(99, 201, 149, 0.1);
+    color: #d6e4f0;
+  }
+  .fb-rel-syn strong { color: var(--success); }
+  .fb-rel-ant strong { color: var(--warn); }
 
   .db-toolbar {
     display: flex;

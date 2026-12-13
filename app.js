@@ -1403,7 +1403,19 @@ function showFeedback(type, isCorrect, showNext = true, extra = {}) {
     const gramHtml = (meta && meta.g)
       ? `<div class="fb-example-gram"><strong>📘 ${gramLabel}</strong> ${escapeHtml(meta.g)}</div>`
       : '';
-    exEl.innerHTML = `<div class="fb-example-row"><span class="fb-example-text"><strong>💬 ${labelPrefix}</strong> ${escapeHtml(exText)}</span><button type="button" class="btn-mini" id="speakExBtn" style="flex-shrink:0;" title="${escapeHtml(t('btnSpeakExampleTitle'))}">🔊</button></div>${esHtml}${gramHtml}`;
+    const relParts = [];
+    if (meta && Array.isArray(meta.syn) && meta.syn.length > 0) {
+      const synLbl = uiLang === 'es' ? 'Sinónimos:' : 'Synonyme:';
+      relParts.push(`<span class="fb-rel-syn"><strong>≈ ${synLbl}</strong> ${escapeHtml(meta.syn.join(', '))}</span>`);
+    }
+    if (meta && Array.isArray(meta.ant) && meta.ant.length > 0) {
+      const antLbl = uiLang === 'es' ? 'Antónimo:' : 'Gegenteil:';
+      relParts.push(`<span class="fb-rel-ant"><strong>≠ ${antLbl}</strong> ${escapeHtml(meta.ant.join(', '))}</span>`);
+    }
+    const relHtml = relParts.length > 0
+      ? `<div class="fb-example-rel">${relParts.join('')}</div>`
+      : '';
+    exEl.innerHTML = `<div class="fb-example-row"><span class="fb-example-text"><strong>💬 ${labelPrefix}</strong> ${escapeHtml(exText)}</span><button type="button" class="btn-mini" id="speakExBtn" style="flex-shrink:0;" title="${escapeHtml(t('btnSpeakExampleTitle'))}">🔊</button></div>${esHtml}${gramHtml}${relHtml}`;
     exEl.style.display = 'flex';
     const exBtn = document.getElementById('speakExBtn');
     if (exBtn) exBtn.addEventListener('click', () => speakGerman(exText));
