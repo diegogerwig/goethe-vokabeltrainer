@@ -1315,11 +1315,12 @@ function buildErrorExplanation(w, extra = {}) {
 
   if (extra.chosenWord && extra.chosenWord.id !== w.id) {
     const cw = extra.chosenWord;
-    if (isDeToEs) {
-      parts.push(t('errChoseDeEs', { es: escapeHtml(cw.es), de: escapeHtml(cw.de) }));
-    } else {
-      parts.push(t('errChoseEsDe', { de: escapeHtml(cw.de), es: escapeHtml(cw.es) }));
-    }
+    parts.push(t(isDeToEs ? 'errChoseDeEs' : 'errChoseEsDe', {
+      rightDe: escapeHtml(w.de),
+      rightEs: escapeHtml(w.es),
+      wrongDe: escapeHtml(cw.de),
+      wrongEs: escapeHtml(cw.es)
+    }));
   } else if (typeof extra.typedValue === 'string') {
     if (!extra.typedValue) {
       parts.push(t('errBlank', { expected: escapeHtml(isDeToEs ? w.es : w.de) }));
