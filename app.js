@@ -69,8 +69,8 @@ function escapeHtml(str) {
 }
 
 const MAX_SECONDS_PER_WORD = 15;
-const MAX_CORRECT_FEEDBACK_SECONDS = 8;
-const MAX_ERROR_REVIEW_SECONDS = 20;
+const MAX_CORRECT_FEEDBACK_SECONDS = 15;
+const MAX_ERROR_REVIEW_SECONDS = 30;
 const MASTERED_BOX = 3; // Box 3/5 (2x richtig in Folge) = beherrscht / dominada
 const ALL_LEVELS = ['A0', 'A0+', 'A1', 'A2', 'B1'];
 const MASTER_EMAIL = 'diegogerwig@gmail.com';

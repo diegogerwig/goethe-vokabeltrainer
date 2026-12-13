@@ -156,7 +156,7 @@ const I18N = {
     timerWord: '● WORT: {sec} / {max} sek',
     timerExampleReview: '● BEISPIEL: {sec} / {max} sek',
     timerErrorReview: '● FEHLER: {sec} / {max} sek',
-    timerPillTitle: 'Effektive Lernzeit: max. 15 s pro Wort (+ bis zu 8 s für Beispiel / + bis zu 20 s zur Fehleranalyse)',
+    timerPillTitle: 'Effektive Lernzeit: max. 15 s pro Wort (+ bis zu 15 s für Beispiel / + bis zu 30 s zur Fehleranalyse)',
     btnSpeakExampleTitle: 'Beispielsatz auf Deutsch anhören',
 
     // Chart
@@ -389,7 +389,7 @@ const I18N = {
     timerWord: '● PALABRA: {sec} / {max} seg',
     timerExampleReview: '● EJEMPLO: {sec} / {max} seg',
     timerErrorReview: '● ERROR: {sec} / {max} seg',
-    timerPillTitle: 'Tiempo efectivo: máx. 15 s por palabra (+ hasta 8 s con ejemplo / + hasta 20 s si fallas)',
+    timerPillTitle: 'Tiempo efectivo: máx. 15 s por palabra (+ hasta 15 s con ejemplo / + hasta 30 s si fallas)',
     btnSpeakExampleTitle: 'Escuchar la frase de ejemplo en alemán',
 
     // Chart
