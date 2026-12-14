@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="color-scheme" content="dark"/>
+<meta name="theme-color" content="#232933"/>
 <title>Goethe-Zertifikat Vokabeltrainer</title>
 <link href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 3'%3E%3Crect width='5' height='3' fill='%23000'/%3E%3Crect width='5' height='2' y='1' fill='%23D00'/%3E%3Crect width='5' height='1' y='2' fill='%23FFCE00'/%3E%3C/svg%3E" rel="icon"/>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Sans:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap">
-<link rel="stylesheet" href="./styles.css?v=22"/>
+<link rel="stylesheet" href="./styles.css?v=24"/>
 </head>
 <body>
 
@@ -293,18 +295,20 @@
     <span class="chart-title" data-i18n="sessionsTitle">Verlauf früherer Sitzungen</span>
     <span class="muted" id="sessionsCountLabel">0 Sitzungen erfasst</span>
   </div>
-  <table class="sessions-table">
-    <thead>
-      <tr>
-        <th style="width:28%;" data-i18n="colDateTime">Datum & Uhrzeit</th>
-        <th style="width:18%;" data-i18n="colDuration">Dauer</th>
-        <th style="width:18%;" data-i18n="colAnswers">Antworten</th>
-        <th style="width:14%;" data-i18n="colAcc">Genauigkeit</th>
-        <th style="width:22%;" data-i18n="colDevice">Gerät</th>
-      </tr>
-    </thead>
-    <tbody id="sessionsTableBody"></tbody>
-  </table>
+  <div class="table-wrap">
+    <table class="sessions-table">
+      <thead>
+        <tr>
+          <th style="width:28%;" data-i18n="colDateTime">Datum & Uhrzeit</th>
+          <th style="width:18%;" data-i18n="colDuration">Dauer</th>
+          <th style="width:18%;" data-i18n="colAnswers">Antworten</th>
+          <th style="width:14%;" data-i18n="colAcc">Genauigkeit</th>
+          <th style="width:22%;" data-i18n="colDevice">Gerät</th>
+        </tr>
+      </thead>
+      <tbody id="sessionsTableBody"></tbody>
+    </table>
+  </div>
 </div>
 
 <!-- Personal Database Section -->
@@ -329,20 +333,22 @@
   </div>
 </div>
 
-<table>
-  <thead>
-    <tr>
-      <th style="width:7%;" data-i18n="colLevel">Niveau</th>
-      <th style="width:13%;" data-i18n="colType">Wortart</th>
-      <th style="width:27%;" data-i18n="colDe">Deutsch</th>
-      <th style="width:25%;" data-i18n="colEs">Spanisch</th>
-      <th style="width:10%;">✓ / ✗</th>
-      <th style="width:8%;" data-i18n="colBox">Box</th>
-      <th style="width:10%;" data-i18n="colStatus">Status</th>
-    </tr>
-  </thead>
-  <tbody id="dbTableBody"></tbody>
-</table>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:7%;" data-i18n="colLevel">Niveau</th>
+        <th style="width:13%;" data-i18n="colType">Wortart</th>
+        <th style="width:27%;" data-i18n="colDe">Deutsch</th>
+        <th style="width:25%;" data-i18n="colEs">Spanisch</th>
+        <th style="width:10%;">✓ / ✗</th>
+        <th style="width:8%;" data-i18n="colBox">Box</th>
+        <th style="width:10%;" data-i18n="colStatus">Status</th>
+      </tr>
+    </thead>
+    <tbody id="dbTableBody"></tbody>
+  </table>
+</div>
 <div class="muted" id="dbTableFooter" style="margin-top:-6px; margin-bottom:20px;"></div>
 
 <!-- Auth Modal -->
