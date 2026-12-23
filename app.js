@@ -1619,50 +1619,91 @@ function renderSessionsHistory() {
   }).join('');
 }
 
+const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+
 function renderEvolutionChart(dailyMap) {
   const wrap = document.getElementById('evolutionChartWrap');
-  const days = [];
   const d = new Date();
-  for (let i = 13; i >= 0; i--) {
+
+  // Build 23-day series (9 extra lookback days so MA10 is accurate even on day 1 of the 14-day view)
+  const fullSeries = [];
+  for (let i = 22; i >= 0; i--) {
     const dt = new Date(d.getFullYear(), d.getMonth(), d.getDate() - i);
     const key = todayKey(dt);
-    const label = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    const label = `${dt.getDate()}/${ROMAN_MONTHS[dt.getMonth()]}`;
     const rec = dailyMap[key] || { seconds: 0, ok: 0, total: 0 };
     const val = state.chartMetric === 'acc'
       ? (rec.total > 0 ? Math.round((rec.ok / rec.total) * 100) : null)
       : state.chartMetric === 'mins'
-        ? Math.round((rec.seconds || 0) / 60 * 10) / 10
+        ? Math.round(((rec.seconds || 0) / 60) * 10) / 10
         : (rec.total || 0);
-    days.push({ key, label, rec, val });
+    fullSeries.push({ key, label, rec, val });
   }
 
-  const W = 860, H = 148, padL = 36, padR = 12, padT = 14, padB = 26;
+  function calcMA(endIdx, win) {
+    let sum = 0, cnt = 0;
+    for (let k = Math.max(0, endIdx - win + 1); k <= endIdx; k++) {
+      const v = fullSeries[k].val;
+      if (state.chartMetric === 'acc') {
+        if (v !== null) { sum += v; cnt++; }
+      } else {
+        sum += (v || 0);
+        cnt++;
+      }
+    }
+    return cnt > 0 ? (sum / cnt) : null;
+  }
+
+  const days = [];
+  for (let idx = 9; idx < fullSeries.length; idx++) {
+    days.push({
+      ...fullSeries[idx],
+      ma3: calcMA(idx, 3),
+      ma10: calcMA(idx, 10)
+    });
+  }
+
+  const W = 860, H = 168, padL = 38, padR = 14, padT = 28, padB = 26;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const maxVal = state.chartMetric === 'acc'
     ? 100
-    : Math.max(5, ...days.map(x => x.val || 0));
+    : Math.max(5, ...days.map(x => Math.max(x.val || 0, x.ma3 || 0, x.ma10 || 0)));
 
   const stepX = plotW / days.length;
   const barW = Math.min(34, stepX * 0.56);
 
+  const fmtMetricVal = v => {
+    if (v === null || v === undefined) return '';
+    if (state.chartMetric === 'mins') return Number(v).toFixed(1);
+    if (state.chartMetric === 'acc') return `${Math.round(v)}%`;
+    return String(Math.round(v * 10) / 10);
+  };
+
   let gridSvg = '';
   const ticks = state.chartMetric === 'acc' ? [0, 50, 100] : [0, Math.round(maxVal / 2), Math.ceil(maxVal)];
-  ticks.forEach(t => {
-    const y = padT + plotH - (t / maxVal) * plotH;
-    const lbl = state.chartMetric === 'acc' ? `${t}%` : `${t}`;
+  ticks.forEach(tk => {
+    const y = padT + plotH - (tk / maxVal) * plotH;
+    const lbl = state.chartMetric === 'acc' ? `${tk}%` : (state.chartMetric === 'mins' ? Number(tk).toFixed(1) : `${tk}`);
     gridSvg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#374152" stroke-width="1"/>`;
     gridSvg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" font-size="9.5" fill="#a4b2c4">${lbl}</text>`;
   });
 
   let barsSvg = '';
-  const linePts = [];
+  const ma3Pts = [];
+  const ma10Pts = [];
+  let maDotsSvg = '';
+
+  const unit = state.chartMetric === 'acc' ? '%' : (state.chartMetric === 'mins' ? t('chartUnitMin') : t('chartUnitCount'));
+
   days.forEach((day, idx) => {
     const cx = padL + idx * stepX + stepX / 2;
     const x = cx - barW / 2;
     const v = day.val;
-    const unit = state.chartMetric === 'acc' ? '%' : (state.chartMetric === 'mins' ? t('chartUnitMin') : t('chartUnitCount'));
-    const tip = `${day.label}: ${v !== null ? v + unit : t('chartNoActivity')} (${fmtShortMin(day.rec.seconds)}, ${day.rec.ok}/${day.rec.total})`;
+    const valDisp = v !== null
+      ? (state.chartMetric === 'mins' ? v.toFixed(1) : String(v))
+      : null;
+    const tip = `${day.label}: ${valDisp !== null ? valDisp + unit : t('chartNoActivity')} (${fmtShortMin(day.rec.seconds)}, ${day.rec.ok}/${day.rec.total})`;
 
     if (v !== null && v > 0) {
       const h = Math.max(3, (v / maxVal) * plotH);
@@ -1670,21 +1711,45 @@ function renderEvolutionChart(dailyMap) {
       const fill = state.chartMetric === 'acc'
         ? (v >= 75 ? '#63c995' : v >= 50 ? '#e5c46a' : '#eb8686')
         : '#64a8e0';
-      barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}" opacity="0.9"><title>${tip}</title></rect>`;
-      barsSvg += `<text x="${cx.toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="600" fill="#e5ebf2">${v}${state.chartMetric === 'acc' ? '%' : ''}</text>`;
-      if (state.chartMetric === 'acc') linePts.push(`${cx.toFixed(1)},${y.toFixed(1)}`);
+      barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}" opacity="0.88"><title>${tip}</title></rect>`;
+      barsSvg += `<text x="${cx.toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="600" fill="#e5ebf2">${valDisp}${state.chartMetric === 'acc' ? '%' : ''}</text>`;
     } else {
       barsSvg += `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" fill="#3a4454"><title>${tip}</title></rect>`;
+    }
+
+    if (day.ma3 !== null) {
+      const y3 = padT + plotH - (day.ma3 / maxVal) * plotH;
+      ma3Pts.push(`${cx.toFixed(1)},${y3.toFixed(1)}`);
+      maDotsSvg += `<circle cx="${cx.toFixed(1)}" cy="${y3.toFixed(1)}" r="2.6" fill="#f0c05a"><title>${day.label} · ${t('chartMa3')}: ${fmtMetricVal(day.ma3)}${state.chartMetric === 'acc' ? '' : unit}</title></circle>`;
+    }
+    if (day.ma10 !== null) {
+      const y10 = padT + plotH - (day.ma10 / maxVal) * plotH;
+      ma10Pts.push(`${cx.toFixed(1)},${y10.toFixed(1)}`);
+      maDotsSvg += `<circle cx="${cx.toFixed(1)}" cy="${y10.toFixed(1)}" r="2.3" fill="#e887a3"><title>${day.label} · ${t('chartMa10')}: ${fmtMetricVal(day.ma10)}${state.chartMetric === 'acc' ? '' : unit}</title></circle>`;
     }
 
     barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="${idx === days.length - 1 ? '#8cc4f0' : '#a4b2c4'}" font-weight="${idx === days.length - 1 ? '700' : '400'}">${day.label}</text>`;
   });
 
-  const trendSvg = linePts.length >= 2
-    ? `<polyline fill="none" stroke="#8cc4f0" stroke-width="1.8" stroke-dasharray="3,2" points="${linePts.join(' ')}"/>`
+  const ma10Svg = ma10Pts.length >= 2
+    ? `<polyline fill="none" stroke="#e887a3" stroke-width="1.9" stroke-dasharray="5,3" points="${ma10Pts.join(' ')}"/>`
+    : '';
+  const ma3Svg = ma3Pts.length >= 2
+    ? `<polyline fill="none" stroke="#f0c05a" stroke-width="2" points="${ma3Pts.join(' ')}"/>`
     : '';
 
-  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${barsSvg}${trendSvg}</svg>`;
+  // Compact legend at top-right
+  const legendX1 = W - 210;
+  const legendX2 = W - 102;
+  const legendSvg = `
+    <g font-size="9.5" fill="#cbd7e6">
+      <line x1="${legendX1}" y1="10" x2="${legendX1 + 16}" y2="10" stroke="#f0c05a" stroke-width="2"/>
+      <text x="${legendX1 + 21}" y="13">${escapeHtml(t('chartMa3'))}</text>
+      <line x1="${legendX2}" y1="10" x2="${legendX2 + 16}" y2="10" stroke="#e887a3" stroke-width="1.9" stroke-dasharray="5,3"/>
+      <text x="${legendX2 + 21}" y="13">${escapeHtml(t('chartMa10'))}</text>
+    </g>`;
+
+  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${legendSvg}${barsSvg}${ma10Svg}${ma3Svg}${maDotsSvg}</svg>`;
 }
 
 // ===== Effective Per-Word Study Timer (15s/word + 8s example / 20s error analysis) =====

@@ -170,6 +170,8 @@ const I18N = {
     chartUnitMin: ' Min.',
     chartUnitCount: ' Antw.',
     chartNoActivity: 'keine Aktivität',
+    chartMa3: 'Ø 3 Tage',
+    chartMa10: 'Ø 10 Tage',
 
     // Sessions history
     sessionsTitle: 'Verlauf früherer Sitzungen',
@@ -403,6 +405,8 @@ const I18N = {
     chartUnitMin: ' min',
     chartUnitCount: ' resp.',
     chartNoActivity: 'sin actividad',
+    chartMa3: 'Media 3 días',
+    chartMa10: 'Media 10 días',
 
     // Sessions history
     sessionsTitle: 'Historial de sesiones anteriores',
