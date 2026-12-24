@@ -1675,21 +1675,22 @@ function renderEvolutionChart(dailyMap) {
 
   const fmtMetricVal = v => {
     if (v === null || v === undefined) return '';
-    if (state.chartMetric === 'mins') return Number(v).toFixed(1);
+    if (state.chartMetric === 'mins') return Number(v).toFixed(1).replace('.', ',');
     if (state.chartMetric === 'acc') return `${Math.round(v)}%`;
-    return String(Math.round(v * 10) / 10);
+    return String(Math.round(v * 10) / 10).replace('.', ',');
   };
 
   let gridSvg = '';
   const ticks = state.chartMetric === 'acc' ? [0, 50, 100] : [0, Math.round(maxVal / 2), Math.ceil(maxVal)];
   ticks.forEach(tk => {
     const y = padT + plotH - (tk / maxVal) * plotH;
-    const lbl = state.chartMetric === 'acc' ? `${tk}%` : (state.chartMetric === 'mins' ? Number(tk).toFixed(1) : `${tk}`);
+    const lbl = state.chartMetric === 'acc' ? `${tk}%` : (state.chartMetric === 'mins' ? Number(tk).toFixed(1).replace('.', ',') : `${tk}`);
     gridSvg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#374152" stroke-width="1"/>`;
     gridSvg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" font-size="9.5" fill="#a4b2c4">${lbl}</text>`;
   });
 
   let barsSvg = '';
+  let barLabelsSvg = '';
   const ma3Pts = [];
   const ma10Pts = [];
   let maDotsSvg = '';
@@ -1701,7 +1702,7 @@ function renderEvolutionChart(dailyMap) {
     const x = cx - barW / 2;
     const v = day.val;
     const valDisp = v !== null
-      ? (state.chartMetric === 'mins' ? v.toFixed(1) : String(v))
+      ? (state.chartMetric === 'mins' ? v.toFixed(1).replace('.', ',') : String(v))
       : null;
     const tip = `${day.label}: ${valDisp !== null ? valDisp + unit : t('chartNoActivity')} (${fmtShortMin(day.rec.seconds)}, ${day.rec.ok}/${day.rec.total})`;
 
@@ -1712,7 +1713,7 @@ function renderEvolutionChart(dailyMap) {
         ? (v >= 75 ? '#63c995' : v >= 50 ? '#e5c46a' : '#eb8686')
         : '#64a8e0';
       barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}" opacity="0.88"><title>${tip}</title></rect>`;
-      barsSvg += `<text x="${cx.toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="600" fill="#e5ebf2">${valDisp}${state.chartMetric === 'acc' ? '%' : ''}</text>`;
+      barLabelsSvg += `<text x="${cx.toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#f0f5fa" paint-order="stroke" stroke="#2c3340" stroke-width="3.5" stroke-linejoin="round">${valDisp}${state.chartMetric === 'acc' ? '%' : ''}</text>`;
     } else {
       barsSvg += `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" fill="#3a4454"><title>${tip}</title></rect>`;
     }
@@ -1749,7 +1750,7 @@ function renderEvolutionChart(dailyMap) {
       <text x="${legendX2 + 21}" y="13">${escapeHtml(t('chartMa10'))}</text>
     </g>`;
 
-  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${legendSvg}${barsSvg}${ma10Svg}${ma3Svg}${maDotsSvg}</svg>`;
+  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;min-width:520px;">${gridSvg}${legendSvg}${barsSvg}${ma10Svg}${ma3Svg}${maDotsSvg}${barLabelsSvg}</svg>`;
 }
 
 // ===== Effective Per-Word Study Timer (15s/word + 8s example / 20s error analysis) =====
