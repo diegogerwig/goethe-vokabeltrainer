@@ -154,10 +154,13 @@ function lvlFieldKey(lvl) {
 let state = {
   level: 'ALL',
   wtype: 'ALL',
-  mode: 'mc',
+  mode: 'mc',         // mc | type | flash | verbs
+  verbTense: 'ALL',   // ALL | pr | pf | pt | k2 | imp
+  verbInput: 'mc',    // mc | type
   dir: 'de-es',
   smartRepeat: true,
   currentWord: null,
+  currentVerbTask: null,
   currentDir: 'de-es',
   answered: false,
   retryQueue: [],
@@ -1154,6 +1157,11 @@ function updateScoreboard() {
 
 function loadNextCard() {
   creditErrorReviewTimeIfAny();
+  if (state.mode === 'verbs' && typeof VERBS_TENSES !== 'undefined' && VERBS_TENSES.length > 0) {
+    loadNextVerbCard();
+    return;
+  }
+  state.currentVerbTask = null;
   const { word, isRetry } = pickNextWord();
   state.currentWord = word;
   state.answered = false;
@@ -1275,6 +1283,10 @@ function renderTypingMode(isDeToEs) {
 function handleTypeSubmit() {
   if (state.answered) {
     loadNextCard();
+    return;
+  }
+  if (state.mode === 'verbs' && state.currentVerbTask) {
+    handleVerbTypeSubmit();
     return;
   }
   const inp = document.getElementById('typeInput');
@@ -1498,6 +1510,340 @@ function renderDBTable() {
     mastered: totalMastered,
     weak: totalWeak
   });
+}
+
+// ===== Verb Conjugation & Tenses Engine =====
+const TENSE_LABELS = {
+  pr: 'Präsens',
+  pf: 'Perfekt',
+  pt: 'Präteritum',
+  k2: 'Konjunktiv II',
+  imp: 'Imperativ'
+};
+
+function getVerbPool() {
+  let pool = typeof VERBS_TENSES !== 'undefined' ? VERBS_TENSES : [];
+  if (state.level === 'HARD') {
+    const hard = pool.filter(v => db[v.id] && db[v.id].wrong > 0 && db[v.id].box <= 2);
+    if (hard.length > 0) pool = hard;
+  } else if (state.level === 'ALL') {
+    const buckets = getProgressiveBuckets();
+    const filtered = pool.filter(v => buckets.activeSet.includes(v.level));
+    if (filtered.length > 0) pool = filtered;
+  } else {
+    const filtered = pool.filter(v => v.level === state.level);
+    if (filtered.length > 0) pool = filtered;
+  }
+
+  if (state.verbTense !== 'ALL') {
+    const key = `s_${state.verbTense}`;
+    const hasTense = pool.filter(v => v[key] && v[key].q && v[key].a);
+    if (hasTense.length > 0) pool = hasTense;
+  }
+
+  const pill = document.getElementById('poolCountPill');
+  if (pill) {
+    pill.textContent = t('verbPoolCount', { n: pool.length });
+    pill.title = t('poolCountTitle');
+  }
+  return pool;
+}
+
+function buildVerbFullSentence(task) {
+  if (task.item.full) return task.item.full;
+  const parts = String(task.item.a).split(/\s*\.\.\.\s*/);
+  let idx = 0;
+  return String(task.item.q).replace(/___/g, () => parts[idx++] || parts[0] || '');
+}
+
+function buildVerbDistractors(v, tense, item) {
+  const correct = item.a.trim();
+  const cands = new Set();
+  const add = s => {
+    if (!s) return;
+    const cl = String(s).trim();
+    if (cl && cl.toLowerCase() !== correct.toLowerCase()) cands.add(cl);
+  };
+
+  const prVals = Object.values(v.pr || {});
+  const ptVals = Object.values(v.pt || {});
+  const stem = v.inf.replace(/^sich\s+/, '').replace(/en$|n$/, '');
+
+  if (tense === 'pr') {
+    prVals.forEach(add);
+    if (item.p === 'du') add(stem + 'st');
+    if (item.p === 'er') add(stem + 't');
+    ptVals.forEach(add);
+    add(v.pp);
+  } else if (tense === 'pf') {
+    // Classic trap: swap haben <-> sein auxiliary!
+    const parts = correct.split(/\s*\.\.\.\s*/);
+    const auxForm = parts[0] || '';
+    const ppForm = parts[1] || v.pp;
+    const altAuxMap = {
+      'habe': 'bin', 'hast': 'bist', 'hat': 'ist', 'haben': 'sind', 'habt': 'seid',
+      'bin': 'habe', 'bist': 'hast', 'ist': 'hat', 'sind': 'haben', 'seid': 'habt'
+    };
+    const swapAux = altAuxMap[auxForm.toLowerCase()];
+    if (swapAux) add(`${swapAux} ... ${ppForm}`);
+    // Trap: regularized Partizip II (ge + stem + t)
+    add(`${auxForm} ... ge${stem}t`);
+    // Trap: infinitive instead of Partizip II
+    add(`${auxForm} ... ${v.inf.replace(/^sich\s+/, '')}`);
+    // Trap: Präteritum instead of Partizip II
+    if (v.pt && v.pt.ich) add(`${auxForm} ... ${v.pt.ich}`);
+  } else if (tense === 'pt') {
+    add(stem + 'te');
+    add(stem + 'ten');
+    ptVals.forEach(add);
+    prVals.forEach(add);
+    add(v.pp);
+  } else if (tense === 'k2') {
+    const isWuerde = correct.includes('...');
+    if (isWuerde) {
+      const infClean = v.inf.replace(/^sich\s+/, '');
+      add(`werde ... ${infClean}`);
+      add(`habe ... ${v.pp}`);
+      add(`war ... ${infClean}`);
+      if (v.pt && v.pt.ich) add(v.pt.ich);
+    } else {
+      ptVals.forEach(add);
+      prVals.forEach(add);
+      add(`würde ${v.inf.replace(/^sich\s+/, '')}`);
+    }
+  } else if (tense === 'imp') {
+    const cleanImp = s => String(s || '').replace(/!+$/, '').trim();
+    Object.values(v.imp || {}).forEach(x => add(cleanImp(x)));
+    prVals.forEach(x => add(x.charAt(0).toUpperCase() + x.slice(1)));
+    add(v.inf.charAt(0).toUpperCase() + v.inf.slice(1));
+  }
+
+  // Fallback from other verbs in same tense if still < 3 distractors
+  const out = Array.from(cands).sort(() => Math.random() - 0.5).slice(0, 3);
+  if (out.length < 3 && typeof VERBS_TENSES !== 'undefined') {
+    const others = VERBS_TENSES
+      .filter(o => o.id !== v.id && o[`s_${tense}`] && o[`s_${tense}`].a)
+      .sort(() => Math.random() - 0.5);
+    for (const o of others) {
+      if (out.length >= 3) break;
+      const cand = o[`s_${tense}`].a.trim();
+      if (cand.toLowerCase() !== correct.toLowerCase() && !out.includes(cand)) out.push(cand);
+    }
+  }
+  return out;
+}
+
+function pickNextVerbTask() {
+  const pool = getVerbPool();
+  let candidates = pool.filter(v => !state.recentIds.includes(v.id));
+  if (candidates.length === 0) candidates = pool;
+
+  // Weighted selection (Leitner)
+  let totalW = 0;
+  const weights = candidates.map(v => {
+    const s = db[v.id];
+    let wt = (!s || s.seen === 0) ? 5.0 : ((6 - s.box) * 1.8 + s.wrong * 2.8 + (s.wrong / Math.max(1, s.seen)) * 6.0);
+    if (s && s.box >= MASTERED_BOX && s.streak >= 2) wt = 0.6;
+    totalW += wt;
+    return wt;
+  });
+  let r = Math.random() * totalW;
+  let chosen = candidates[candidates.length - 1];
+  for (let i = 0; i < candidates.length; i++) {
+    r -= weights[i];
+    if (r <= 0) { chosen = candidates[i]; break; }
+  }
+
+  let tense = state.verbTense;
+  if (tense === 'ALL') {
+    const allowed = (chosen.level === 'A0')
+      ? ['pr', 'pf', 'imp']
+      : (chosen.level === 'A0+' || chosen.level === 'A1')
+        ? ['pr', 'pf', 'pt', 'imp']
+        : ['pr', 'pf', 'pt', 'k2', 'imp'];
+    const avail = allowed.filter(tk => chosen[`s_${tk}`] && chosen[`s_${tk}`].q && chosen[`s_${tk}`].a);
+    tense = avail[Math.floor(Math.random() * avail.length)] || 'pr';
+  }
+  const item = chosen[`s_${tense}`] || chosen.s_pr;
+  const isDue = !!(db[chosen.id] && db[chosen.id].wrong > 0 && db[chosen.id].box <= 2);
+  return { verb: chosen, tense, item, isRetry: isDue };
+}
+
+function loadNextVerbCard() {
+  const task = pickNextVerbTask();
+  state.currentVerbTask = task;
+  state.currentWord = { id: task.verb.id, level: task.verb.level, type: 'Verb', de: task.verb.inf, es: task.verb.es };
+  state.answered = false;
+  resetCardTimer();
+  state.recentIds.push(task.verb.id);
+  if (state.recentIds.length > 10) state.recentIds.shift();
+
+  const v = task.verb;
+  const st = getWordStats(v.id);
+
+  const lvlBadge = document.getElementById('cardLevelBadge');
+  lvlBadge.textContent = v.level;
+  lvlBadge.className = `badge badge-${lvlDomKey(v.level)}`;
+
+  document.getElementById('cardTypeBadge').textContent = TENSE_LABELS[task.tense] || 'Verb';
+  const boxEl = document.getElementById('cardBoxBadge');
+  boxEl.textContent = t('boxBadge', { box: st.box });
+  boxEl.title = t('boxBadgeTitle');
+  const dueEl = document.getElementById('cardDueBadge');
+  dueEl.style.display = task.isRetry ? 'inline-block' : 'none';
+  dueEl.textContent = t('dueBadge');
+  document.getElementById('cardHistoryMeta').textContent = st.seen === 0
+    ? t('cardNew')
+    : t('cardHistory', { seen: st.seen, ok: st.ok, wrong: st.wrong });
+
+  const personTag = task.item.p ? ` · ${task.item.p}` : '';
+  document.getElementById('promptDir').textContent = `${TENSE_LABELS[task.tense]}${personTag} · ${v.inf} (${v.es})`;
+
+  const qHtml = escapeHtml(task.item.q).replace(/___/g, '<span class="verb-blank">___</span>');
+  document.getElementById('promptWord').innerHTML = qHtml;
+
+  const ipaEl = document.getElementById('promptIpa');
+  if (ipaEl) {
+    const ipaText = typeof getGermanIPA === 'function' ? getGermanIPA(v.inf) : '';
+    ipaEl.textContent = ipaText;
+    ipaEl.style.display = ipaText ? 'block' : 'none';
+    ipaEl.title = ipaText ? t('ipaTitle') : '';
+  }
+
+  document.getElementById('speakBtn').style.display = 'inline-block';
+  const hintBtn = document.getElementById('hintBtn');
+  const hintBox = document.getElementById('hintBox');
+  hintBtn.style.display = 'inline-block';
+  hintBox.textContent = `${v.inf} (${v.es}) — ${task.item.es}`;
+  hintBox.classList.remove('visible');
+
+  document.getElementById('feedbackBox').className = 'feedback';
+  document.getElementById('flashArea').style.display = 'none';
+
+  if (state.verbInput === 'mc') {
+    document.getElementById('mcArea').style.display = 'grid';
+    document.getElementById('typeArea').style.display = 'none';
+    renderVerbMultipleChoice(task);
+  } else {
+    document.getElementById('mcArea').style.display = 'none';
+    document.getElementById('typeArea').style.display = 'flex';
+    const inp = document.getElementById('typeInput');
+    inp.value = '';
+    inp.disabled = false;
+    inp.placeholder = t('verbTypePlaceholder');
+    document.getElementById('checkTypeBtn').disabled = false;
+    document.getElementById('umlautBar').style.display = 'flex';
+    setTimeout(() => inp.focus(), 20);
+  }
+}
+
+function renderVerbMultipleChoice(task) {
+  const area = document.getElementById('mcArea');
+  area.innerHTML = '';
+  const correct = task.item.a.trim();
+  const distractors = buildVerbDistractors(task.verb, task.tense, task.item);
+  const choices = [correct, ...distractors].sort(() => Math.random() - 0.5);
+
+  choices.forEach((choice, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'option-btn';
+    btn.dataset.val = choice;
+    btn.innerHTML = `<span class="opt-key">${idx + 1}</span><span>${escapeHtml(choice)}</span>`;
+    btn.addEventListener('click', () => handleVerbMCAnswer(btn, choice === correct, choice));
+    area.appendChild(btn);
+  });
+}
+
+function handleVerbMCAnswer(clickedBtn, isCorrect, chosenVal) {
+  if (state.answered) return;
+  state.answered = true;
+  const correct = state.currentVerbTask.item.a.trim();
+  document.querySelectorAll('#mcArea .option-btn').forEach(b => {
+    b.disabled = true;
+    if (b.dataset.val === correct) b.classList.add('correct');
+  });
+  if (!isCorrect) clickedBtn.classList.add('wrong');
+
+  recordResult(state.currentWord, isCorrect ? 'correct' : 'wrong');
+  showVerbFeedback(isCorrect, { chosenVal });
+}
+
+function normalizeVerbAnswer(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/\.\.\./g, ' ')
+    .replace(/[,;!?.]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function handleVerbTypeSubmit() {
+  const inp = document.getElementById('typeInput');
+  const raw = inp.value.trim();
+  const expected = state.currentVerbTask.item.a.trim();
+  const expandDe = s => s.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+  const uNorm = normalizeVerbAnswer(raw);
+  const eNorm = normalizeVerbAnswer(expected);
+  const isCorrect = !!uNorm && (uNorm === eNorm || expandDe(uNorm) === expandDe(eNorm));
+
+  state.answered = true;
+  inp.disabled = true;
+  document.getElementById('checkTypeBtn').disabled = true;
+
+  recordResult(state.currentWord, isCorrect ? 'correct' : 'wrong');
+  showVerbFeedback(isCorrect, { typedValue: raw });
+}
+
+function showVerbFeedback(isCorrect, extra = {}) {
+  const task = state.currentVerbTask;
+  const v = task.verb;
+  const fullSent = buildVerbFullSentence(task);
+  const fb = document.getElementById('feedbackBox');
+  fb.className = `feedback visible ${isCorrect ? 'ok' : 'ko'}`;
+
+  const prefix = isCorrect ? t('fbCorrectPrefix') : t('fbWrongPrefix');
+  const ipaStr = typeof getGermanIPA === 'function' ? getGermanIPA(v.inf) : '';
+  const ipaSpan = ipaStr ? `<span class="fb-ipa">${escapeHtml(ipaStr)}</span>` : '';
+  document.getElementById('fbAnswer').innerHTML = `${escapeHtml(prefix)}${escapeHtml(v.inf)}${ipaSpan} (${escapeHtml(v.es)}) → <strong>${escapeHtml(task.item.a)}</strong>`;
+
+  const explainEl = document.getElementById('fbExplain');
+  if (!isCorrect) {
+    const errLine = typeof extra.typedValue === 'string'
+      ? t('verbWrongTyped', { right: escapeHtml(task.item.a), typed: escapeHtml(extra.typedValue || '—') })
+      : t('verbWrongChoice', { right: escapeHtml(task.item.a), chosen: escapeHtml(extra.chosenVal || '') });
+    explainEl.innerHTML = `${errLine}<br/><span class="grammar-chip">${escapeHtml(TENSE_LABELS[task.tense])}</span><span class="grammar-chip">Goethe ${v.level}</span> ${t('errBoxDrop')}`;
+    explainEl.style.display = 'block';
+  } else {
+    explainEl.innerHTML = '';
+    explainEl.style.display = 'none';
+  }
+
+  const labelPrefix = uiLang === 'es' ? 'Ejemplo:' : 'Beispiel:';
+  const gramLabel = uiLang === 'es' ? 'Gramática:' : 'Grammatik:';
+  const aux3 = v.aux === 'sein' ? 'ist' : 'hat';
+  const stammHtml = `<div class="verb-stammformen">
+    <span class="verb-stamm-chip"><strong>Präsens:</strong> ${escapeHtml(v.pr.er || '')}</span>
+    <span class="verb-stamm-chip"><strong>Prät.:</strong> ${escapeHtml(v.pt.ich || '')}</span>
+    <span class="verb-stamm-chip"><strong>Perfekt:</strong> ${escapeHtml(`${aux3} ${v.pp}`)}</span>
+    ${v.k2 ? `<span class="verb-stamm-chip"><strong>Konj. II:</strong> ${escapeHtml(v.k2)}</span>` : ''}
+    ${v.imp && v.imp.du ? `<span class="verb-stamm-chip"><strong>Imp.:</strong> ${escapeHtml(v.imp.du)}</span>` : ''}
+  </div>`;
+
+  const exEl = document.getElementById('fbExample');
+  exEl.innerHTML = `
+    <div class="fb-example-row">
+      <span class="fb-example-text"><strong>💬 ${labelPrefix}</strong> ${escapeHtml(fullSent)}</span>
+      <button type="button" class="btn-mini" id="speakExBtn" style="flex-shrink:0;" title="${escapeHtml(t('btnSpeakExampleTitle'))}">🔊</button>
+    </div>
+    <div class="fb-example-es">↳ ${escapeHtml(task.item.es)}</div>
+    <div class="fb-example-gram"><strong>📘 ${gramLabel}</strong> ${escapeHtml(v.note)}</div>
+    ${stammHtml}`;
+  exEl.style.display = 'flex';
+  const exBtn = document.getElementById('speakExBtn');
+  if (exBtn) exBtn.addEventListener('click', () => speakGerman(fullSent));
+
+  document.getElementById('nextBtn').style.display = 'inline-block';
+  speakGerman(fullSent, false);
 }
 
 // ===== Temporal Stats, Active Study Timer, Sessions History & SVG Chart =====
@@ -2026,6 +2372,26 @@ document.querySelectorAll('#modeButtons button').forEach(btn => {
     document.querySelectorAll('#modeButtons button').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     state.mode = btn.dataset.mode;
+    const verbRow = document.getElementById('verbTenseRow');
+    if (verbRow) verbRow.style.display = state.mode === 'verbs' ? 'flex' : 'none';
+    loadNextCard();
+  });
+});
+
+document.querySelectorAll('#tenseButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#tenseButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.verbTense = btn.dataset.tense;
+    loadNextCard();
+  });
+});
+
+document.querySelectorAll('#verbInputButtons button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#verbInputButtons button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.verbInput = btn.dataset.vinput;
     loadNextCard();
   });
 });
@@ -2295,7 +2661,7 @@ document.addEventListener('keydown', e => {
     if (state.currentWord) speakGerman(state.currentWord.de);
   } else if (e.key === 'Enter' && state.answered) {
     loadNextCard();
-  } else if (state.mode === 'mc' && !state.answered && ['1', '2', '3', '4'].includes(e.key)) {
+  } else if ((state.mode === 'mc' || (state.mode === 'verbs' && state.verbInput === 'mc')) && !state.answered && ['1', '2', '3', '4'].includes(e.key)) {
     const btns = document.querySelectorAll('#mcArea .option-btn');
     const target = btns[parseInt(e.key, 10) - 1];
     if (target) target.click();

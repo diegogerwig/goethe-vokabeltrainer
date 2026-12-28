@@ -1063,3 +1063,30 @@
       display: none;
     }
   }
+
+  /* ===== Verb Tenses Mode ===== */
+  .verb-blank {
+    display: inline-block;
+    min-width: 3.4em;
+    border-bottom: 2.5px solid var(--primary);
+    color: var(--primary);
+    padding: 0 4px;
+    margin: 0 2px;
+  }
+  .verb-stammformen {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 0.84em;
+  }
+  .verb-stamm-chip {
+    background: rgba(35, 41, 51, 0.72);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 2px 7px;
+    color: var(--text);
+  }
+  .verb-stamm-chip strong {
+    color: var(--primary);
+  }

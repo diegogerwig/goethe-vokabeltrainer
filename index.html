@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Sans:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap">
-<link rel="stylesheet" href="./styles.css?v=24"/>
+<link rel="stylesheet" href="./styles.css?v=27"/>
 </head>
 <body>
 
@@ -60,6 +60,22 @@
       <button data-mode="mc" class="active" data-i18n="modeMc" data-i18n-title="modeMcTitle">Test (4 Optionen)</button>
       <button data-mode="type" data-i18n="modeType" data-i18n-title="modeTypeTitle">Schreiben</button>
       <button data-mode="flash" data-i18n="modeFlash" data-i18n-title="modeFlashTitle">Karteikarten</button>
+      <button data-mode="verbs" data-i18n="modeVerbs" data-i18n-title="modeVerbsTitle">Verben (Zeiten)</button>
+    </div>
+  </div>
+  <div class="control-row" id="verbTenseRow" style="display:none;">
+    <div class="btn-group" id="tenseButtons">
+      <span class="group-label" data-i18n="lblTense">Zeitform:</span>
+      <button data-tense="ALL" class="active" data-i18n="tenseAll">Alle Zeiten</button>
+      <button data-tense="pr" data-i18n="tensePr">Präsens</button>
+      <button data-tense="pf" data-i18n="tensePf">Perfekt</button>
+      <button data-tense="pt" data-i18n="tensePt">Präteritum</button>
+      <button data-tense="k2" data-i18n="tenseK2">Konjunktiv II</button>
+      <button data-tense="imp" data-i18n="tenseImp">Imperativ</button>
+    </div>
+    <div class="btn-group" id="verbInputButtons">
+      <button data-vinput="mc" class="active" data-i18n="verbInputMc">4 Optionen</button>
+      <button data-vinput="type" data-i18n="verbInputType">Schreiben</button>
     </div>
   </div>
   <div class="control-row">
@@ -423,8 +439,9 @@
 <script src="./words.js?v=3"></script>
 <script src="./words_starter.js?v=4"></script>
 <script src="./examples_meta.js?v=3"></script>
+<script src="./verbs_tenses.js?v=1"></script>
 <script src="./phonetics.js?v=1"></script>
-<script src="./i18n.js?v=25"></script>
-<script src="./app.js?v=26"></script>
+<script src="./i18n.js?v=27"></script>
+<script src="./app.js?v=27"></script>
 </body>
 </html>
